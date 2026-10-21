@@ -3,7 +3,7 @@
 PREC ?= fp64
 MPI  ?= 0
 
-CC_SERIAL = cc
+CC_SERIAL = gcc
 CC_MPI    = mpicc
 CC        = $(if $(filter 1,$(MPI)),$(CC_MPI),$(CC_SERIAL))
 
@@ -15,7 +15,7 @@ ifeq ($(MPI),1)
 CFLAGS += -DUSE_MPI
 endif
 
-BUILD = build/$(PREC)
+BUILD = build/$(PREC)$(if $(filter 1,$(MPI)),-mpi,)
 SRCS  = $(wildcard src/*.c)
 HELLO = $(BUILD)/hello
 
