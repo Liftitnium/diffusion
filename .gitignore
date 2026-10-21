@@ -1,0 +1,6 @@
+build/
+env/build_info.txt
+slurm/logs/*
+!slurm/logs/.gitkeep
+*.o
+*.dSYM/
