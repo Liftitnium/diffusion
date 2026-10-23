@@ -69,3 +69,14 @@ Against the predictions:
 6. Unfinished-iteration trap: **confirmed, and it matters sooner than expected.** The error against k_disc grows about 4x per halving of h (2.8e-12, 8.6e-12, 3.3e-11, 1.4e-10) at a fixed tol_k, because convergence slows while the stopping test does not change. Extrapolated, 256^3 would sit near 6e-10 and 512^3 above the 1e-9 test tolerance. Reference runs on fine meshes need tol_k tighter than 1e-12 or a stopping rule scaled by the convergence rate.
 
 Surprise worth keeping: flipping the ghost sign (ghost = +cell) in a scratch copy gave k = 1.0999999999950 at 16^3, which is exactly nuSigma_f / Sigma_a. A plus-sign ghost is the reflective condition, so the box stops leaking and becomes an infinite medium. The discrete test would fail it by 18%.
+
+## 2026-10-23 · Stage 2 predictions (before any timer code exists)
+
+Phases timed inside power_iteration: t_sweep (red-black half-sweeps), t_halo (ghost refresh; serial = physical-boundary ghosts only, MPI later adds the exchange), t_reduce (fission-source sums, normalization, convergence norms). t_total is the whole solve, excluding argument parsing, allocation of phi and output.
+
+Predictions, 64^3 cube, 5 inner sweeps per outer:
+1. Instrumentation does not change the numerics: k is bit-identical to the stage 1 oracle (03a8008): 0.93451365345537896 (16^3), 0.93408960976482414 (64^3), 0.92251596785958012 (16x20x24 box), with the same iteration counts.
+2. t_sweep + t_halo + t_reduce is within 0.5% of t_total (the gap is the initial guess, one initial source update outside the loop counts as reduce, and loop overhead), comfortably inside the 2% gate.
+3. Split: sweep 75-90%, reduce 5-15% (one double pass over all cells per 5 full sweeps), halo 3-10% (6 N^2 ghosts per half-sweep against N^3/2 updated cells is about 19% of the cell count at N = 64, but each ghost is one copy, not a stencil).
+4. Timer overhead is invisible: 4 timer calls per sweep against about 0.4 ms per 64^3 sweep.
+5. On the cluster (zen4 node), the 64^3 solve is faster than the 1.4 s on the M3 but within a factor of 2 either way; guess 1 to 2 s.
