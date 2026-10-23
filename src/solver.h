@@ -1,0 +1,30 @@
+#ifndef SOLVER_H
+#define SOLVER_H
+
+#include "grid.h"
+#include "problem.h"
+
+typedef struct {
+    real    omega;         /* relaxation: 1 = Gauss-Seidel, (1,2) = SOR */
+    int     inner_sweeps;  /* red-black sweeps per outer iteration (fixed rule) */
+    int     max_outer;     /* iteration cap */
+    accum_t tol_k;         /* stop when |dk| < tol_k ... */
+    accum_t tol_src;       /* ... and the relative L2 change of the fission source < tol_src */
+} SolverOpts;
+
+typedef struct {
+    accum_t k;
+    int     outer_iters;
+    long    total_sweeps;
+    int     hit_cap;       /* 1 if max_outer was reached before both criteria held */
+    accum_t last_dk;
+    accum_t last_dsrc2;    /* squared relative L2 change of the fission source, last outer */
+} SolverResult;
+
+/* Power iteration for the one-group bare box. phi must hold ngrid values; on
+ * return it is the eigenvector normalized to total fission source 1.
+ * Returns 0 on success, nonzero if memory could not be allocated. */
+int power_iteration(const Grid *gp, const Problem *pb, const SolverOpts *opt,
+                    store_t *phi, SolverResult *res);
+
+#endif
