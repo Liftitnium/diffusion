@@ -66,6 +66,9 @@ int power_iteration(const Grid *gp, const Problem *pb, const SolverOpts *opt,
     store_t *fsrc = grid_alloc(gp);
     if (!fsrc) return 1;
 
+    PhaseTimes t = { 0 };
+    wtime_t t_start = wtime_now(), t0;
+
     /* Flat positive guess; the first update_source normalizes it. fsrc starts
      * at zero, so the first source change is 100% and can never stop the loop. */
     for (int k = 1; k <= gp->nz; ++k)
@@ -73,7 +76,9 @@ int power_iteration(const Grid *gp, const Problem *pb, const SolverOpts *opt,
             for (int i = 1; i <= gp->nx; ++i)
                 phi[IDX(gp, 0, i, j, k)] = (store_t)R(1.0);
     accum_t d2, n2;
+    t0 = wtime_now();
     update_source(gp, pb, phi, fsrc, &d2, &n2);
+    t.reduce += wtime_now() - t0;
 
     /* k is a ratio of reductions, so it lives in accum_t, like the sums. */
     accum_t k = 1, dk = 0, dsrc2 = 0;
@@ -84,16 +89,22 @@ int power_iteration(const Grid *gp, const Problem *pb, const SolverOpts *opt,
         for (int s = 0; s < opt->inner_sweeps; ++s) {
             /* The ghosts mirror the boundary cells, so refresh them after every
              * half-sweep that may have changed those cells. */
-            grid_zero_flux_ghosts(gp, phi, 0);
-            rb_half_sweep(gp, pb, opt->omega, inv_k, phi, fsrc, 0);
-            grid_zero_flux_ghosts(gp, phi, 0);
-            rb_half_sweep(gp, pb, opt->omega, inv_k, phi, fsrc, 1);
+            for (int color = 0; color < 2; ++color) {
+                t0 = wtime_now();
+                grid_zero_flux_ghosts(gp, phi, 0);
+                wtime_t t1 = wtime_now();
+                rb_half_sweep(gp, pb, opt->omega, inv_k, phi, fsrc, color);
+                t.sweep += wtime_now() - t1;
+                t.halo  += t1 - t0;
+            }
             ++sweeps;
         }
 
         /* The old source was normalized to sum 1, so the ratio of totals is just
          * the new total. */
+        t0 = wtime_now();
         accum_t total = update_source(gp, pb, phi, fsrc, &d2, &n2);
+        t.reduce += wtime_now() - t0;
         accum_t k_new = k * total;
         dk = k_new > k ? k_new - k : k - k_new;
         k = k_new;
@@ -105,8 +116,12 @@ int power_iteration(const Grid *gp, const Problem *pb, const SolverOpts *opt,
             break;
         }
     }
+    t0 = wtime_now();
     grid_zero_flux_ghosts(gp, phi, 0);
+    t.halo += wtime_now() - t0;
+    t.total = wtime_now() - t_start;
 
+    res->t            = t;
     res->k            = k;
     res->outer_iters  = converged ? it : opt->max_outer;
     res->total_sweeps = sweeps;

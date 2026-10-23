@@ -3,6 +3,7 @@
 
 #include "grid.h"
 #include "problem.h"
+#include "timers.h"
 
 typedef struct {
     real    omega;         /* relaxation: 1 = Gauss-Seidel, (1,2) = SOR */
@@ -19,6 +20,7 @@ typedef struct {
     int     hit_cap;       /* 1 if max_outer was reached before both criteria held */
     accum_t last_dk;
     accum_t last_dsrc2;    /* squared relative L2 change of the fission source, last outer */
+    PhaseTimes t;          /* wall time per phase; h2d and d2h stay 0 on the CPU */
 } SolverResult;
 
 /* Power iteration for the one-group bare box. phi must hold ngrid values; on

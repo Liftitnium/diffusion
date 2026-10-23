@@ -18,6 +18,9 @@ typedef real   accum_t;
 typedef double accum_t;
 #endif
 
+/* Wall-clock times are measurements, not part of the precision study: always double. */
+typedef double wtime_t;
+
 /* R(0.5) instead of 0.5, so a constant never promotes an FP32 expression to double. */
 #define R(x) ((real)(x))
 
