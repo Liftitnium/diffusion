@@ -43,3 +43,29 @@ Predictions:
 4. Swapping x and z (lengths and counts together) changes k by less than 1e-10 relative; any bigger difference means a stride bug.
 5. Cost: with a near-converged shape, the k error should shrink by the Gauss-Seidel rate of the fundamental mode per inner sweep, rho_GS = 0.783, 0.939, 0.984, 0.996 for N = 16, 32, 64, 128. So total inner sweeps of roughly 110, 400, 1600, 6300: about 4x per doubling, independent of how sweeps are split between outer and inner. Guess: the k criterion, not the source criterion, decides when to stop.
 6. Trap to watch: stopping on |dk| < 1e-12 leaves a true k error of about dk / (n_inner * (1 - rho_GS)), so roughly 50x the last dk at N = 128 with 5 inner sweeps. Still far below 1e-9, so the discrete check should not be affected.
+
+## 2026-10-23 · Stage 1 results
+
+Run: `make test` (gcc = Apple clang 21, -O2, FP64, omega = 1.0, 5 inner sweeps per outer, tol_k = 1e-12, tol_src = 1e-10). Total 48.5 s, almost all in the 128^3 solve. Commit: see git log for "Add stage 1 box tests".
+
+| mesh | solver k | relerr vs k_disc | ratio vs k_cont | outer | sweeps |
+|---|---|---|---|---|---|
+| cube 16^3 | 0.934513653455379 | 2.79e-12 | | 96 | 480 |
+| cube 32^3 | 0.934174469487638 | 8.56e-12 | 3.9976 | 224 | 1120 |
+| cube 64^3 | 0.934089609764824 | 3.29e-11 | 3.9994 | 738 | 3690 |
+| cube 128^3 | 0.934068390754931 | 1.44e-10 | 3.9999 | 2666 | 13330 |
+| box 16x20x24 | 0.922515967859580 | 6.74e-12 | | 154 | 770 |
+| box 32x40x48 | 0.922239209430375 | 2.01e-11 | 3.9980 | 423 | 2115 |
+| box 64x80x96 | 0.922169975691042 | 7.95e-11 | 3.9995 | 1450 | 7250 |
+| swapped 24x20x16 | 0.922515967859581 | 1.20e-15 vs unswapped | | 154 | 770 |
+
+All four stage 1 checks PASS. No iteration cap was hit. The k criterion decided the stop every time (last source change about 3e-12 to 1e-11, far under 1e-10), as guessed.
+
+Against the predictions:
+1. Discrete k: right (all below 1.5e-10).
+2. and 3. Order ratios: right to 4 digits (3.9976 to 3.9999 against the formula's 3.998 to 4.000).
+4. Axis swap: right; the difference is 1.2e-15, i.e. rounding only.
+5. Sweep counts: **wrong by 2 to 4x.** Predicted 114 / 407 / 1580 / 6270, measured 480 / 1120 / 3690 / 13330. Back-calculated effective rate per sweep at 128^3 is about 0.9985, close to the Jacobi rate rho_J = 0.998, not the Gauss-Seidel rate rho_J^2 = 0.996 I used. Cause not established. Candidates: (a) the boundary ghosts are lagged (refreshed between half-sweeps, so a boundary cell sees its own old value), (b) my one-mode analysis of the coupled inner/outer iteration is too simple. Parked in BACKLOG.
+6. Unfinished-iteration trap: **confirmed, and it matters sooner than expected.** The error against k_disc grows about 4x per halving of h (2.8e-12, 8.6e-12, 3.3e-11, 1.4e-10) at a fixed tol_k, because convergence slows while the stopping test does not change. Extrapolated, 256^3 would sit near 6e-10 and 512^3 above the 1e-9 test tolerance. Reference runs on fine meshes need tol_k tighter than 1e-12 or a stopping rule scaled by the convergence rate.
+
+Surprise worth keeping: flipping the ghost sign (ghost = +cell) in a scratch copy gave k = 1.0999999999950 at 16^3, which is exactly nuSigma_f / Sigma_a. A plus-sign ghost is the reflective condition, so the box stops leaking and becomes an infinite medium. The discrete test would fail it by 18%.
