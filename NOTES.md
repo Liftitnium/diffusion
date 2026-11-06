@@ -80,3 +80,22 @@ Predictions, 64^3 cube, 5 inner sweeps per outer:
 3. Split: sweep 75-90%, reduce 5-15% (one double pass over all cells per 5 full sweeps), halo 3-10% (6 N^2 ghosts per half-sweep against N^3/2 updated cells is about 19% of the cell count at N = 64, but each ghost is one copy, not a stencil).
 4. Timer overhead is invisible: 4 timer calls per sweep against about 0.4 ms per 64^3 sweep.
 5. On the cluster (zen4 node), the 64^3 solve is faster than the 1.4 s on the M3 but within a factor of 2 either way; guess 1 to 2 s.
+
+## 2026-11-06 · Stage 2 results
+
+Run: job 24362, `sbatch slurm/stage2_baseline.sbatch` at 001a88b (clean), MPI build with one rank (MPI_Wtime clock), node haskell (AMD EPYC 9755), GCC 12.3.0 via OpenMPI/4.1.5-GCC-12.3.0, build_flags_hash 4057642523. 64^3 cube, tol_k 1e-12, tol_src 1e-10, 3 repeats. Raw rows: results/stage2_baseline.csv. The check script ran in the job and again on the Mac on the copied file: same result.
+
+- Rows complete: all 34 fields present in all 3 rows. **PASS**
+- Phase sum vs t_total: rel diff 6.4e-4, 5.4e-4, 5.2e-4 against a 2e-2 tolerance. **PASS**
+- t_total 1.3172 / 1.3147 / 1.3142 s (spread 0.23%). Split: sweep 80.2%, halo 3.7%, reduce 16.1%.
+
+**Stage 2 gate: PASS.**
+
+Against the predictions:
+1. Bit-identical k to the oracle: right on the Mac, and the cluster gives the same bits too (0.93408960976482414, 738 outer, 3690 sweeps).
+2. Phase sum within 0.5%: right (0.05% on the cluster, 0.13% on the Mac).
+3. Split: sweep and halo inside the predicted ranges on the cluster; reduce 16.1% is just above the 5-15% guess. On the Mac (M3, clang) reduce was 27%. Hypothesis, not tested: the strictly ordered serial sums are bound by floating-add latency (no reordering or vectorization without fast-math), and the two machines differ in add latency and clock; a back-of-envelope estimate (4 cycles x 262k cells x 2 passes x 738 outers) matches the Mac's 0.38 s.
+4. Timer overhead: invisible (Mac oracle 1.42-1.52 s, instrumented 1.41-1.44 s for the same solve).
+5. Cluster 64^3 time 1 to 2 s: right, 1.31 s (Mac 1.43 s).
+
+Surprise: Apple clang 21 on arm64 and GCC 12.3 on x86-64 give bit-identical k. That is not guaranteed: GCC with -std=c11 does not contract a*b+c into an FMA, while clang's default is to contract within an expression, so the two compilers may round differently in other code. Parked in BACKLOG (pin -ffp-contract explicitly).
