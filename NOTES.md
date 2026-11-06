@@ -99,3 +99,20 @@ Against the predictions:
 5. Cluster 64^3 time 1 to 2 s: right, 1.31 s (Mac 1.43 s).
 
 Surprise: Apple clang 21 on arm64 and GCC 12.3 on x86-64 give bit-identical k. That is not guaranteed: GCC with -std=c11 does not contract a*b+c into an FMA, while clang's default is to contract within an expression, so the two compilers may round differently in other code. Parked in BACKLOG (pin -ffp-contract explicitly).
+
+## 2026-11-06 · Stage 3 predictions (before any two-group code exists)
+
+Illustrative two-group data, NOT a real reactor: D = 1.5, 0.4 cm; Sigma_a = 0.010, 0.080 /cm; Sigma_s,1->2 = 0.020 /cm (so Sigma_r,1 = 0.030); nuSigma_f = 0.005, 0.135 /cm; chi = 1, 0; no up-scatter. k_inf = 1.291666666667.
+
+Reference k from the two-group formula in TOPIC.md with B^2 replaced by the discrete buckling:
+- 100 cm cube 16^3: 1.111311408371791; 32^3: 1.110932723098971 (continuous: 1.110806385162)
+- 80 x 100 x 120 cm box, 16x20x24: 1.097893624979716
+- same box, 4x4x4 (the SciPy check; h differs per axis so swapped axes would show): 1.105952507978857
+
+Design choices to note: groups are solved fast to thermal once per outer iteration (exact with down-scatter only); the scatter source for group g is read from the already-updated faster groups; the same fixed 5 inner sweeps per group per outer.
+
+Predictions:
+1. One-group results stay bit-identical to the stage 1 oracle (03a8008) on the Mac and on the cluster, because the one-group arithmetic is written so that chi = 1 and an empty scatter sum add exact identities. Risk: clang's FMA contraction depends on how the expression is written, so this is a real test, not a formality.
+2. Two-group k matches the discrete formula to better than 1e-9 on all three meshes.
+3. SciPy eigs on the explicit 128 x 128 problem (4x4x4, 2 groups) agrees with the solver to about 1e-12, well inside the 1e-10 tolerance; a scattering-direction or chi bug would show as a percent-level difference.
+4. Cost: the thermal group dominates the leakage-free part of the spectrum less than the fast group (D2/h^2 is smaller relative to Sigma_a,2), so its Gauss-Seidel rate is faster; guess the outer count is within a factor of 2 of the one-group count on the same mesh.
