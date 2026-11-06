@@ -1,5 +1,5 @@
-/* Stage 1 tests: one-group bare box against the analytic formulas in
- * docs/TOPIC.md. The reference values are computed here in double on purpose:
+/* Stage 1 and 3 tests: one- and two-group bare boxes against the analytic
+ * formulas in docs/TOPIC.md. The reference values are computed here in double on purpose:
  * this file is the judge of the solver, not part of it. */
 #include <math.h>
 #include <stdio.h>
@@ -7,6 +7,9 @@
 #include "../src/solver.h"
 
 static const double D = 1.2, SIG_A = 0.020, NUSIG_F = 0.022;
+/* Illustrative two-group data (not a real reactor): fast 1, thermal 2. */
+static const double D1 = 1.5, D2 = 0.4, SA1 = 0.010, S12 = 0.020, SA2 = 0.080,
+                    NF1 = 0.005, NF2 = 0.135;
 static int failures = 0;
 
 static double k_continuous(double lx, double ly, double lz)
@@ -29,27 +32,60 @@ static double k_discrete(double lx, double ly, double lz, int nx, int ny, int nz
     return NUSIG_F / (SIG_A + D * b2);
 }
 
-static double solve(double lx, double ly, double lz, int nx, int ny, int nz)
+/* Two-group k with buckling b2: the thermal flux is fed only by slowing down,
+ * phi2 = S12 phi1 / (D2 B^2 + SA2), and the fast equation then gives k. */
+static double k_two_group(double b2)
+{
+    return (NF1 + NF2 * S12 / (D2 * b2 + SA2)) / (D1 * b2 + SA1 + S12);
+}
+
+static Problem one_group(void)
+{
+    Problem pb = { 0 };
+    pb.ng = 1;
+    pb.D[0] = (real)D;  pb.sig_r[0] = (real)SIG_A;  pb.nusig_f[0] = (real)NUSIG_F;
+    pb.chi[0] = R(1.0);
+    return pb;
+}
+
+static Problem two_group(void)
+{
+    Problem pb = { 0 };
+    pb.ng = 2;
+    pb.D[0] = (real)D1;          pb.D[1] = (real)D2;
+    pb.sig_r[0] = (real)(SA1 + S12);  pb.sig_r[1] = (real)SA2;
+    pb.nusig_f[0] = (real)NF1;   pb.nusig_f[1] = (real)NF2;
+    pb.chi[0] = R(1.0);          pb.chi[1] = R(0.0);   /* all fission neutrons born fast */
+    pb.sig_s[0][1] = (real)S12;                        /* 1 -> 2 only: no up-scatter */
+    return pb;
+}
+
+static double solve_pb(const Problem *pb, double lx, double ly, double lz, int nx, int ny, int nz)
 {
     Grid g;
-    grid_init(&g, nx, ny, nz, 1, (real)lx, (real)ly, (real)lz);
-    Problem pb = { (real)D, (real)SIG_A, (real)NUSIG_F };
+    grid_init(&g, nx, ny, nz, pb->ng, (real)lx, (real)ly, (real)lz);
     SolverOpts opt = { R(1.0), 5, 200000, 1e-12, 1e-10 };
     store_t *phi = grid_alloc(&g);
     SolverResult res;
-    if (!phi || power_iteration(&g, &pb, &opt, phi, &res)) {
+    if (!phi || power_iteration(&g, pb, &opt, phi, &res)) {
         printf("FAIL out of memory at %d x %d x %d\n", nx, ny, nz);
         exit(1);
     }
     free(phi);
-    printf("     solve %gx%gx%g cm, %dx%dx%d: k=%.15f outer=%d sweeps=%ld last_dk=%.1e last_dsrc=%.1e%s\n",
-           lx, ly, lz, nx, ny, nz, (double)res.k, res.outer_iters, res.total_sweeps,
+    printf("     solve %d-group %gx%gx%g cm, %dx%dx%d: k=%.15f outer=%d sweeps=%ld last_dk=%.1e last_dsrc=%.1e%s\n",
+           pb->ng, lx, ly, lz, nx, ny, nz, (double)res.k, res.outer_iters, res.total_sweeps,
            (double)res.last_dk, sqrt((double)res.last_dsrc2), res.hit_cap ? " CAP HIT" : "");
     if (res.hit_cap) {
         printf("FAIL iteration cap hit; result is not converged\n");
         ++failures;
     }
     return (double)res.k;
+}
+
+static double solve(double lx, double ly, double lz, int nx, int ny, int nz)
+{
+    Problem pb = one_group();
+    return solve_pb(&pb, lx, ly, lz, nx, ny, nz);
 }
 
 static void check(const char *name, double got, double want, double tol)
@@ -108,6 +144,20 @@ int main(void)
     printf("== stage 1: x and z swapped (lengths and counts together)\n");
     k_swapped = solve(120, 100, 80, swapped[0], swapped[1], swapped[2]);
     check("axis swap, 16x20x24 vs 24x20x16", k_swapped, k_box, 1e-10);
+
+    printf("== stage 3: two groups, discrete formula\n");
+    const Problem pb2 = two_group();
+    const struct { double lx, ly, lz; int nx, ny, nz; } c2[] = {
+        { 100, 100, 100, 16, 16, 16 }, { 100, 100, 100, 32, 32, 32 }, { 80, 100, 120, 16, 20, 24 },
+    };
+    for (size_t t = 0; t < sizeof c2 / sizeof c2[0]; ++t) {
+        double k = solve_pb(&pb2, c2[t].lx, c2[t].ly, c2[t].lz, c2[t].nx, c2[t].ny, c2[t].nz);
+        double b2 = bh2(c2[t].lx, c2[t].nx) + bh2(c2[t].ly, c2[t].ny) + bh2(c2[t].lz, c2[t].nz);
+        char name[96];
+        snprintf(name, sizeof name, "two-group discrete k, %gx%gx%g cm %dx%dx%d",
+                 c2[t].lx, c2[t].ly, c2[t].lz, c2[t].nx, c2[t].ny, c2[t].nz);
+        check(name, k, k_two_group(b2), 1e-9);
+    }
 
     printf("== %s: %d failure(s)\n", failures ? "FAIL" : "PASS", failures);
     return failures ? 1 : 0;

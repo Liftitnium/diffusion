@@ -18,7 +18,7 @@ endif
 
 BUILD    = build/$(PREC)$(if $(filter 1,$(MPI)),-mpi,)
 HEADERS  = $(wildcard src/*.h)
-CORE     = src/grid.c src/solver.c src/timers.c
+CORE     = src/grid.c src/problem.c src/solver.c src/timers.c
 BUILD_ID = $(BUILD)/build_id.h
 HELLO    = $(BUILD)/hello
 DIFF     = $(BUILD)/diff
@@ -78,6 +78,8 @@ test: all
 	@python3 tests/check_timing_csv.py $(BUILD)/test_timing.csv
 ifeq ($(PREC),fp64)
 	@$(TEST_BOX)
+	@python3 tests/eig_scipy.py $(DIFF)
+	@sh tests/compare_oracle.sh $(DIFF) $(CC_SERIAL)
 else
 	@echo "SKIP box tests for PREC=$(PREC): FP32 tolerances are set in stage 4"
 endif
