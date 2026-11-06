@@ -23,9 +23,28 @@ static void usage(const char *prog)
 {
     fprintf(stderr,
         "usage: %s [--n N | --nx N --ny N --nz N] [--lx L --ly L --lz L]\n"
-        "          [--D v --sigr v --nusigf v] [--omega w] [--inner n]\n"
+        "          [--D v,.. --sigr v,.. --nusigf v,.. --chi v,.. --sigs v,..]\n"
+        "          [--omega w] [--inner n]\n"
         "          [--max-outer n] [--tol-k t] [--tol-src t]\n"
         "          [--case box] [--repeat n] [--out file.csv] [--allow-dirty 1]\n", prog);
+}
+
+/* Parse a comma-separated list into out[]; returns the count, or -1 if there
+ * are more than max values. One value per group, fastest group first. */
+static int parse_list(const char *val, real *out, int max)
+{
+    int n = 0;
+    const char *p = val;
+    while (*p) {
+        if (n == max) return -1;
+        char *end;
+        out[n++] = (real)strtod(p, &end);
+        if (end == p) return -1;             /* not a number */
+        if (*end == ',') ++end;
+        else if (*end) return -1;            /* junk after a number */
+        p = end;
+    }
+    return n;
 }
 
 static int finish(int code)
@@ -45,7 +64,12 @@ int main(int argc, char **argv)
 #endif
     int nx = 32, ny = 32, nz = 32, repeat = 1, allow_dirty = 0;
     real lx = R(100.0), ly = R(100.0), lz = R(100.0);
-    Problem pb = { R(1.2), R(0.020), R(0.022) };
+    /* One-group defaults (TOPIC.md illustrative box). Group lists below set ng. */
+    Problem pb = { 0 };
+    pb.ng = 1;  pb.D[0] = R(1.2);  pb.sig_r[0] = R(0.020);  pb.nusig_f[0] = R(0.022);
+    pb.chi[0] = R(1.0);
+    int nD = -2, nR = -2, nF = -2, nC = -2, nS = -2;   /* -2: option not given */
+    real sigs_flat[MAX_GROUPS * MAX_GROUPS];
     SolverOpts opt = { R(1.0), 5, 100000, 1e-6, 1e-5 };   /* spec defaults */
     const char *out = NULL, *case_name = "box";
 
@@ -60,9 +84,11 @@ int main(int argc, char **argv)
         else if (!strcmp(key, "--lx"))          lx = (real)strtod(val, NULL);
         else if (!strcmp(key, "--ly"))          ly = (real)strtod(val, NULL);
         else if (!strcmp(key, "--lz"))          lz = (real)strtod(val, NULL);
-        else if (!strcmp(key, "--D"))           pb.D = (real)strtod(val, NULL);
-        else if (!strcmp(key, "--sigr"))        pb.sig_r = (real)strtod(val, NULL);
-        else if (!strcmp(key, "--nusigf"))      pb.nusig_f = (real)strtod(val, NULL);
+        else if (!strcmp(key, "--D"))           nD = parse_list(val, pb.D, MAX_GROUPS);
+        else if (!strcmp(key, "--sigr"))        nR = parse_list(val, pb.sig_r, MAX_GROUPS);
+        else if (!strcmp(key, "--nusigf"))      nF = parse_list(val, pb.nusig_f, MAX_GROUPS);
+        else if (!strcmp(key, "--chi"))         nC = parse_list(val, pb.chi, MAX_GROUPS);
+        else if (!strcmp(key, "--sigs"))        nS = parse_list(val, sigs_flat, MAX_GROUPS * MAX_GROUPS);
         else if (!strcmp(key, "--omega"))       opt.omega = (real)strtod(val, NULL);
         else if (!strcmp(key, "--inner"))       opt.inner_sweeps = atoi(val);
         else if (!strcmp(key, "--max-outer"))   opt.max_outer = atoi(val);
@@ -76,6 +102,28 @@ int main(int argc, char **argv)
     }
     if (nx < 1 || ny < 1 || nz < 1 || opt.inner_sweeps < 1 || opt.max_outer < 1 || repeat < 1) {
         fprintf(stderr, "mesh counts, --inner, --max-outer and --repeat must be positive\n");
+        return finish(2);
+    }
+
+    /* --D sets the group count; every other group list must match it. A list
+     * left out keeps its one-group default, which is only valid for one group. */
+    if (nD != -2) pb.ng = nD;
+    int ng = pb.ng;
+    if (nD == -1 || nR == -1 || nF == -1 || nC == -1 || nS == -1 || ng < 1
+        || (nR != -2 && nR != ng) || (nF != -2 && nF != ng) || (nC != -2 && nC != ng)
+        || (nS != -2 && nS != ng * ng)
+        || (ng > 1 && (nR == -2 || nF == -2 || nC == -2 || nS == -2))) {
+        fprintf(stderr, "group lists: --D, --sigr, --nusigf, --chi need one value per group "
+                        "(at most %d), --sigs needs ng*ng values (from-row, to-column)\n", MAX_GROUPS);
+        return finish(2);
+    }
+    if (nS != -2)
+        for (int from = 0; from < ng; ++from)
+            for (int to = 0; to < ng; ++to)
+                pb.sig_s[from][to] = sigs_flat[from * ng + to];
+    const char *bad = problem_check(&pb);
+    if (bad) {
+        fprintf(stderr, "cross sections: %s\n", bad);
         return finish(2);
     }
     if (strcmp(case_name, "box") != 0) {
@@ -95,7 +143,7 @@ int main(int argc, char **argv)
     }
 
     Grid g;
-    grid_init(&g, nx, ny, nz, 1, lx, ly, lz);
+    grid_init(&g, nx, ny, nz, pb.ng, lx, ly, lz);
     int status = 0;
     for (int rep = 1; rep <= repeat; ++rep) {
         store_t *phi = grid_alloc(&g);
@@ -137,9 +185,11 @@ int main(int argc, char **argv)
             r.inner_sweeps = res.total_sweeps;
             r.k_eff = res.k;
             r.t = res.t;
-            /* Compulsory traffic per full sweep: read and write phi, read the
-             * source, once per cell (neighbours are assumed to come from cache). */
-            r.bytes_per_sweep = (size_t)3 * sizeof(store_t) * (size_t)nx * (size_t)ny * (size_t)nz;
+            /* Compulsory traffic per full sweep (every group once): group g reads
+             * and writes its phi and reads the fission source (3 arrays) plus the
+             * g faster groups for scattering; neighbours are assumed cached. */
+            size_t arrays = (size_t)(3 * ng + ng * (ng - 1) / 2);
+            r.bytes_per_sweep = arrays * sizeof(store_t) * (size_t)nx * (size_t)ny * (size_t)nz;
             r.halo_bytes = 0;
             r.repeat_idx = rep;
             r.hit_cap = res.hit_cap;

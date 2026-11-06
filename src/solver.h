@@ -16,15 +16,17 @@ typedef struct {
 typedef struct {
     accum_t k;
     int     outer_iters;
-    long    total_sweeps;
+    long    total_sweeps;  /* full sweeps: one red-black sweep of every group counts once */
     int     hit_cap;       /* 1 if max_outer was reached before both criteria held */
     accum_t last_dk;
     accum_t last_dsrc2;    /* squared relative L2 change of the fission source, last outer */
     PhaseTimes t;          /* wall time per phase; h2d and d2h stay 0 on the CPU */
 } SolverResult;
 
-/* Power iteration for the one-group bare box. phi must hold ngrid values; on
- * return it is the eigenvector normalized to total fission source 1.
+/* Power iteration for a homogeneous multigroup bare box (groups fast to
+ * thermal, down-scatter only; check with problem_check first). phi must hold
+ * ng * ngrid values; on return it is the eigenvector normalized to total
+ * fission source 1.
  * Returns 0 on success, nonzero if memory could not be allocated. */
 int power_iteration(const Grid *gp, const Problem *pb, const SolverOpts *opt,
                     store_t *phi, SolverResult *res);
