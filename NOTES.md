@@ -189,3 +189,35 @@ Surprises, with guesses (not tested):
 - B's error is negative and grows fast. Consistent with prediction 3's mechanism (float sums of N^3 small addends), but the sign is not explained yet.
 
 Cluster confirmation of the -ffp-contract=off predictions (job 27735, 284f774, haskell, GCC 12.3): make test all PASS, and every k in the log is identical to job 27734 (before the flag), e.g. 128^3 cube 0.934068390754932, two-group 32^3 1.110932723090788; oracle regression bit-identical=yes on all 3 cases; SciPy check unchanged (relerr 5.6e-13 and 4.4e-13). Prediction 1 right. The job took 3:13 instead of about 1 minute, while the four stage 4 tasks shared haskell. A first grep of the log while it was being written showed only the scipy line: output from a running job is buffered, so read a log only after sacct says COMPLETED.
+
+## 2026-11-07 · Stage 4 results (cluster, the gate run)
+
+Run: job array 27736 (tasks 0-3 = A, Aref, C, B), commit 284f774 (clean), node haskell, GCC 12.3.0, one core per task, all four tasks at once on the same node, one repeat each. One-group 100 cm cube, omega 1, 5 inner sweeps, --max-outer 30000. Numbers below copied from the job logs; the raw rows are results/stage4_{A,Aref,C,B}.csv. N = 32, 64 and 128 are digit-for-digit the same as the Mac preview.
+
+k_eff (outer iterations):
+- N=32: A 0.9341659302269063 (94), Aref 0.93417446948763772 (224), C 0.93416656232386686 (94), B 0.93416458368301392 (89)
+- N=64: A 0.93405755009809299 (286), Aref 0.93408960976482414 (738), C 0.93406222980271525 (287), B 0.93401741981506348 (256)
+- N=128: A 0.93394371292638123 (935), Aref 0.93406839075493164 (2666), C 0.93394482433851456 (932), B 0.93372625112533569 (814)
+- N=256: A 0.93356371569632568 (3015), Aref 0.93406308535934401 (9864), C 0.93357194375454766 (3005), B 0.93303835391998291 (2605)
+No run hit the cap. Every FP32 run met the stopping rule.
+
+delta rho = (1/k_ref - 1/k) x 1e5, pcm:
+- C vs A (roundoff, FP64 sums): +0.07, +0.54, +0.13, +0.94
+- B vs A (roundoff incl. FP32 sums): -0.15, -4.60, -24.94, -60.31
+- A vs Aref (unfinished iteration at tol_k 1e-6): -0.98, -3.67, -14.29, -57.27
+
+**Stage 4 check: met as written** (FP64 and FP32 on the same box at N = 32 to 256, pcm recorded for each, FP32 converges, iteration counts recorded). One caveat below for the owner: B met the stopping rule partly by stagnation.
+
+Against the predictions:
+1. A vs Aref about 1, 3, 14, 50 pcm: right (0.98, 3.7, 14.3, 57). The error grows about 4x per halving of h at a fixed tol_k, as in stage 1.
+2. C vs A growing to tens of pcm at 256: wrong. C stays below 1 pcm at every N and is not monotonic. With FP64 sums, FP32 arithmetic and storage cost under 1 pcm here, far less than the 57 pcm the default stopping rule leaves behind. The stalling bound (u x 2N^2/pi^2) was a bound, not an estimate, and the k error is evidently much smaller than it.
+3. B vs A hundreds of pcm at 256: wrong in size, right in direction. B is -60 pcm at 256 and grows 30x, 5.4x, 2.4x per doubling (slowing, not accelerating as the ulp argument suggested). B is always below A (negative sign); not explained yet.
+4. C outer counts within 10% of A: right at every N (94/94, 287/286, 932/935, 3005/3015). B stops 5-14% earlier (89, 256, 814, 2605).
+5. bytes_per_sweep halves in FP32: right (checked in the preview CSVs; the cluster CSVs to be checked when copied).
+6. FP32 make test passes (C and B, Mac and cluster): right, with identical k on both machines.
+
+Surprises:
+- B's last_dk is exactly 0 at N = 64 and 256: k stopped changing at all in float, so the k part of the stopping rule was met by stagnation, not convergence (the source part, 9.4e-6 and 8.3e-6, was just under 1e-5). This is the "FP32 never stops" failure mode turned around: the rule is reachable but can be met for the wrong reason. Owner question: is "met the stopping rule" enough for B, or should the gate require dk > 0 at stop?
+- The roundoff of C is smaller than the stopping-rule error at every N, and B's -60 pcm is about the size of A's own -57 pcm. At the default tolerance the study's main error source is the stopping rule, not precision. The fixed-iteration comparison (TOPIC.md) or a tighter rule for C is needed before C's sub-pcm numbers mean much.
+- Times (one repeat, four tasks sharing the node, so indicative only): at 256, A 1197 s, C 830 s (0.69x), B 711 s; Aref 2482 s. At 128, A 48.1 s, C 25.1 s. The FP32 saving is smaller than the 2x the halved bytes suggest; not investigated.
+- My job-length estimate was low: Aref at 256 took 41 minutes, not 20-25.
