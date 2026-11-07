@@ -151,3 +151,24 @@ Predictions:
 3. All existing checks still pass with relative errors in the same decades as before.
 
 Results (Mac, commit after 36c2aae, full make test): all three predictions right. Oracle regression bit-identical=yes on all 3 cases; every k printed by test_box is now digit-for-digit the same as the cluster's job 27734 log (e.g. 128^3 cube 0.934068390754932, two-group 32^3 1.110932723090788). The cluster rerun of prediction 1 comes with the stage 4 job. Mac make test: 158 s wall (slower than the 96 s before; the Mac is noisy, see stage 3 notes).
+
+## 2026-11-07 · Stage 4 predictions (before any FP32 run)
+
+Observed while building, not a prediction: the FP32 build with -Wdouble-promotion -Wconversion (Apple clang) warns only in output code (printf/fprintf varargs promote float to double: main.c, timers.c) and at the double tolerance literals in SolverOpts initializers (config B only, where accum_t is float). Nothing in solver.c, grid.c or problem.c. Fix: explicit casts at those sites, so every remaining conversion is written down.
+
+Setup for the experiment (one change at a time): one-group 100 cm cube (D 1.2, Sigma_a 0.020, nuSigma_f 0.022), N = 32, 64, 128, 256, omega 1, 5 inner sweeps, same binary flags apart from the precision -D flags. Configurations:
+- A: FP64, spec default stopping rule (tol_k 1e-6, tol_src 1e-5).
+- Aref: FP64 at tol_k 1e-12, tol_src 1e-10 (unfinished-iteration reference).
+- C: FP32 arithmetic and storage, FP64 reductions, tol 1e-6 / 1e-5.
+- B: FP32 everywhere including reductions, tol 1e-6 / 1e-5.
+Same --max-outer 30000 for all (a safety cap; hitting it is recorded, not hidden). Error reported as delta rho = (1/k_ref - 1/k) x 1e5 pcm. The roundoff answer is C vs A and B vs A (same stopping rule); A vs Aref is the unfinished-iteration size. 256^3 runs on the cluster only (above the 128^3 local limit).
+
+Predictions (orders of magnitude, guesses from the reasoning below):
+1. A vs Aref (unfinished iteration at tol_k 1e-6): stage 1 showed the k error at fixed tol_k is about 3x, 9x, 33x, 144x the tolerance for N = 16..128. Scaled to 1e-6: about 1 pcm at 32, 3 pcm at 64, 14 pcm at 128, about 50 pcm at 256. This may be as large as or larger than the roundoff error, which is the trap TOPIC.md warns about.
+2. C vs A: grows with N. Reasoning: a smooth flux error mode is reduced per sweep by a factor about pi^2/(2N^2) of itself, so a correction drops below FP32 resolution once the relative error is about u x 2N^2/pi^2 (u = 6e-8): 1.2e-5 at N=32, 8e-4 at N=256. That bounds where Gauss-Seidel stalls, and k error is some fraction of it. Guess: below 1 pcm at 32, about 1 pcm at 64, a few pcm at 128, tens of pcm at 256. C converges at every N (dk is computed in double from a stalled flux, so it drops to noise).
+3. B vs A: much worse than C at large N. The fission-source total at N^3 cells is a serial float sum of N^3 addends of mean about 0.93/N^3; at N=256 the mean addend (5.5e-8) is about one ulp of the running sum near 0.5-0.93 (6e-8), so many addends round to 0 or to one ulp. Guess: B close to C at 32 and 64, tens of pcm at 128, hundreds of pcm or worse at 256. B at 256 is the run most likely to hit the cap.
+4. Iteration counts: C within 10% of A for N <= 64; at 128 and 256 possibly fewer, if stalling makes the changes vanish early.
+5. bytes_per_sweep in the FP32 CSV rows is exactly half of FP64's (3 x 4 x N^3 vs 3 x 8 x N^3), the check that no double slipped into storage.
+6. make test in FP32 (both C and B): the box tests at FP32 tolerances (below) pass on the small meshes.
+
+Proposed FP32 test tolerance (owner to confirm): k against the discrete formula to 1e-4 relative (10 pcm) on 16^3 and 32^3 cubes, the 16x20x24 box and the three two-group cases, run at the spec defaults tol_k 1e-6, tol_src 1e-5. Reason: unfinished iteration alone should give about 3e-6 to 1e-5 there (prediction 1 scaled), roundoff less; a coupling or boundary bug shows at the percent level. Convergence order and axis swap are skipped in FP32: at tol_k 1e-6 the order ratio would measure iteration error, not discretization.
