@@ -70,7 +70,7 @@ int main(int argc, char **argv)
     pb.chi[0] = R(1.0);
     int nD = -2, nR = -2, nF = -2, nC = -2, nS = -2;   /* -2: option not given */
     real sigs_flat[MAX_GROUPS * MAX_GROUPS];
-    SolverOpts opt = { R(1.0), 5, 100000, 1e-6, 1e-5 };   /* spec defaults */
+    SolverOpts opt = { R(1.0), 5, 100000, (accum_t)1e-6, (accum_t)1e-5 };   /* spec defaults */
     const char *out = NULL, *case_name = "box";
 
     for (int a = 1; a < argc; ++a) {
@@ -158,11 +158,12 @@ int main(int argc, char **argv)
         }
         free(phi);
 
-        /* 17 significant digits recover every bit of an FP64 k. */
+        /* 17 significant digits recover every bit of an FP64 k. Printing
+         * converts to double explicitly; the cast does not change a float value. */
         printf("repeat=%d k_eff=%.17g outer_iters=%d inner_sweeps=%ld hit_cap=%d "
                "last_dk=%.3e last_dsrc=%.3e t_total=%.4f t_sweep=%.4f t_halo=%.4f t_reduce=%.4f\n",
-               rep, res.k, res.outer_iters, res.total_sweeps, res.hit_cap,
-               res.last_dk, sqrt(res.last_dsrc2),
+               rep, (double)res.k, res.outer_iters, res.total_sweeps, res.hit_cap,
+               (double)res.last_dk, sqrt((double)res.last_dsrc2),
                res.t.total, res.t.sweep, res.t.halo, res.t.reduce);
         if (res.hit_cap) {
             fprintf(stderr, "WARNING: iteration cap of %d outer iterations hit\n", opt.max_outer);

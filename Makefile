@@ -1,8 +1,11 @@
-# make [PREC=fp64|fp32] [MPI=1]   |   make test   |   make clean
+# make [PREC=fp64|fp32] [ACC=real] [MPI=1]   |   make test   |   make clean
+# PREC=fp32 is configuration C (FP32 arithmetic, FP64 reductions);
+# PREC=fp32 ACC=real is configuration B (FP32 reductions too).
 # Same optimization flags for every precision; never -ffast-math.
 # -ffp-contract=off: no fused multiply-add unless the source asks for one, so
 # clang and GCC round the same expressions the same way.
 PREC ?= fp64
+ACC  ?= double
 MPI  ?= 0
 
 CC_SERIAL = gcc
@@ -11,14 +14,18 @@ CC        = $(if $(filter 1,$(MPI)),$(CC_MPI),$(CC_SERIAL))
 
 CFLAGS  = -std=c11 -O2 -ffp-contract=off -Wall -Wextra -I$(BUILD)
 LDLIBS  = -lm
+# Warnings only, not optimization: they show any place a double sneaks into FP32.
 ifeq ($(PREC),fp32)
-CFLAGS += -DUSE_FP32
+CFLAGS += -DUSE_FP32 -Wdouble-promotion -Wconversion
+endif
+ifeq ($(ACC),real)
+CFLAGS += -DACC_IS_REAL
 endif
 ifeq ($(MPI),1)
 CFLAGS += -DUSE_MPI
 endif
 
-BUILD    = build/$(PREC)$(if $(filter 1,$(MPI)),-mpi,)
+BUILD    = build/$(PREC)$(if $(filter real,$(ACC)),-accreal,)$(if $(filter 1,$(MPI)),-mpi,)
 HEADERS  = $(wildcard src/*.h)
 CORE     = src/grid.c src/problem.c src/solver.c src/timers.c
 BUILD_ID = $(BUILD)/build_id.h
@@ -64,7 +71,7 @@ env/build_info.txt: $(HELLO) $(DIFF) $(TEST_BOX)
 	@mkdir -p env
 	@{ echo "date_utc: $$(date -u +%Y-%m-%dT%H:%M:%SZ)"; \
 	   echo "git_commit: $$(git rev-parse --short HEAD)$$(git diff --quiet HEAD || echo '-dirty')"; \
-	   echo "PREC=$(PREC) MPI=$(MPI)"; \
+	   echo "PREC=$(PREC) ACC=$(ACC) MPI=$(MPI)"; \
 	   sed -n 's/#define BUILD_FLAGS_HASH "\(.*\)"/build_flags_hash: \1/p' $(BUILD_ID); \
 	   echo "compile lines:"; \
 	   echo "  $(CMD_HELLO)"; echo "  $(CMD_DIFF)"; echo "  $(CMD_TEST_BOX)"; \

@@ -110,8 +110,8 @@ int csv_append(const char *path, const RunRecord *r)
             r->run_id, r->date_utc, r->git_commit, r->build_flags_hash, r->case_name,
             r->precision_config, r->device, r->nodes, r->mpi_ranks, r->omp_threads,
             r->node_name, r->cpu_model, r->gpu_model, r->nx, r->ny, r->nz, r->groups,
-            r->omega, r->tol_k, r->tol_src,
-            r->outer_iters, r->inner_sweeps, r->k_eff,
+            (double)r->omega, (double)r->tol_k, (double)r->tol_src,
+            r->outer_iters, r->inner_sweeps, (double)r->k_eff,
             r->t.total, r->outer_iters > 0 ? r->t.total / r->outer_iters : (wtime_t)0,
             r->t.sweep, r->t.halo, r->t.reduce, r->t.h2d, r->t.d2h,
             r->bytes_per_sweep, r->halo_bytes, r->repeat_idx, r->hit_cap);
