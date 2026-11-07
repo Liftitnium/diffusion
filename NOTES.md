@@ -221,3 +221,38 @@ Surprises:
 - The roundoff of C is smaller than the stopping-rule error at every N, and B's -60 pcm is about the size of A's own -57 pcm. At the default tolerance the study's main error source is the stopping rule, not precision. The fixed-iteration comparison (TOPIC.md) or a tighter rule for C is needed before C's sub-pcm numbers mean much.
 - Times (one repeat, four tasks sharing the node, so indicative only): at 256, A 1197 s, C 830 s (0.69x), B 711 s; Aref 2482 s. At 128, A 48.1 s, C 25.1 s. The FP32 saving is smaller than the 2x the halved bytes suggest; not investigated.
 - My job-length estimate was low: Aref at 256 took 41 minutes, not 20-25.
+
+## 2026-11-07 · Owner decisions after stage 4
+
+- FP32 test tolerance 1e-4 relative (10 pcm) on the small box cases: accepted.
+- Stops with dk exactly 0: flag, do not fail. Implemented as stalled_stop (SolverResult, stderr warning, output field, last CSV column, WARN in check_timing_csv.py), commit 15c29bf. Mac check: B at 64^3 reports stalled_stop=1 (k 0.93401741981506348, as on the cluster); C at 64^3 reports 0. FP64 make test still all PASS, oracle bit-identical.
+
+## 2026-11-07 · Stage 5 design and predictions (before any GPU code has run)
+
+Not done here: the CUDA.md learning-path exercises 1-10. They are the owner's to work through by hand (the point is learning them); the solver below covers the pieces the gate needs (exercises 3, 6, 7, 8 and 10 in substance) so the stage can be checked. Worth doing at least 2 (vector add), 4 (3D indexing) and 5 (Jacobi) before reading src/gpu.cu.
+
+Design (src/gpu.cu, src/gpu.h, built with make GPU=1):
+- The flux and fission source live on the device for the whole solve. The flat guess is built on the host and copied once (h2d); the flux comes back once at the end (d2h). Each outer iteration copies back only the per-block partial sums of the two reductions (512 values, then 1024), and the host adds them in index order.
+- Sweep kernel: one thread per cell of the active colour (thread t of row (j,k) takes i = i0 + 2t), not CUDA.md's "launch every cell, half return". The expression is the CPU's, term for term and in the same order. Ghost refresh is its own kernel before every half-sweep, as on the CPU.
+- Reductions: fixed 512 blocks x 256 threads, warp shuffles then one warp per block, partials summed on the host in index order. No atomics. The order depends only on those two constants, not on the GPU model.
+- nvcc --fmad=false, matching -ffp-contract=off on the CPU (owner's decision before stage 4; the BACKLOG item said to match it in stage 5). CUDA.md suggests leaving FMA on; I followed the owner's rule instead. Owner can overrule.
+- Timing: one unbroken chain of CUDA events, one after every launch or copy; the time between consecutive events is charged to that operation's phase (sweep, halo = ghost kernel, reduce = the two reduction kernels, d2h = partials and final flux, h2d = upload). gpu_init pays context creation and kernel loading before any timing.
+- Fat binary for sm_89 (RTX 6000 Ada, haskell) and sm_120 (RTX PRO 6000 Blackwell, julia), CUDA 12.8.1 (hpc-course-cuda module, first use).
+- Not verified locally: there is no nvcc on the Mac. gpu.cu passed a syntax check with clang++ -x cuda (host and device sides, all three precision configs) against a stub header I wrote; the first real compile is on the cluster.
+
+Checks (tests/test_gpu.c, make GPU=1 test-gpu, inside a GPU job):
+- GPU vs CPU after the same outer count (1-group 64^3, 50 outers; 2-group 32x40x48, 30 outers): k to 1e-12 relative, flux max|diff|/max|flux| to 1e-10 (BUILD.md test table values).
+- GPU vs CPU converged at tol_k 1e-12 (1-group 16x20x24 box, 2-group 16^3): k to 1e-12, flux to 1e-10, same outer count.
+- Two identical GPU runs (2-group 64^3, 40 outers): k and flux bit-identical.
+- Timing CSV: 35 fields, phase sum within 2% of t_total, with --device gpu.
+- FP32 builds run the determinism and CSV checks; GPU-vs-CPU in FP32 is SKIPped (no tolerance defined yet).
+
+Predictions:
+1. GPU vs CPU after the same outer count: the sweeps round identically (same expression, no FMA), so the only differences come from the reduction order: k differs by about 1e-16 to 1e-15 relative, the flux by about 1e-15 (a normalization scale off by an ulp or two). Neither is bit-identical. If the flux differs by more than about 1e-13, the sweep is not computing what the CPU computes.
+2. Converged runs take exactly the same number of outer iterations as the CPU.
+3. Determinism: bit-identical on one GPU. Further, haskell (Ada) and julia (Blackwell) give the same bits, because the reduction shape is fixed and no FMA is used. Less sure of this one: it assumes nvcc emits the same IEEE operations for both architectures.
+4. Copy bandwidth: about 800-900 GB/s on the RTX 6000 Ada (spec sheet figure about 960 GB/s, from memory, unverified).
+5. Sweep effective bandwidth (compulsory 3 arrays x 8 B per cell per full sweep, the CSV's bytes_per_sweep): 35-55% of copy bandwidth. Reason: each half-sweep touches every cache line of phi and fsrc while updating only half the cells, so the real traffic is about twice the compulsory bytes.
+6. FP64 vs FP32 on the GPU: FP32 1.6-2x faster at 256^3 (bandwidth-bound even though these cards run FP64 at a small fraction of FP32 speed: about 15 flops per cell against 24+ bytes).
+7. Speedup over one CPU core (stage 4: 1197 s / 3015 outers = 0.40 s per outer at 256^3, contended): GPU FP64 at 256^3 about 4-6 ms per outer, so 60-100x. Crossover: GPU per outer has a floor of roughly 0.1-0.2 ms (about 24 launches plus two synchronous copies); CPU is 0.27 ms per outer at 32^3 and about 0.03 ms at 16^3, so the CPU wins at 16^3 and the GPU wins from 32^3.
+8. Phase split on the GPU at 256^3: sweep about 80%, reduce about 10%, halo under 5%; at 16^3 the ghost launches and copies are a large share, because each launch costs microseconds whatever its size.
