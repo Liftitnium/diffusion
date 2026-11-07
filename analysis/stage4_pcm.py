@@ -12,6 +12,7 @@ row wins; rows are never edited."""
 import csv
 import glob
 import math
+import os
 import sys
 
 
@@ -100,6 +101,7 @@ def svg_plot(points, path):
     out.append(f'<text x="{W - R + 15}" y="{T + 20 + 22 * len(SERIES) + 10}" fill="#555">'
                f'stopping rule tol_k 1e-6</text>')
     out.append("</svg>")
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
     with open(path, "w") as f:
         f.write("\n".join(out) + "\n")
     return True
