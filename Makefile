@@ -1,5 +1,7 @@
 # make [PREC=fp64|fp32] [MPI=1]   |   make test   |   make clean
 # Same optimization flags for every precision; never -ffast-math.
+# -ffp-contract=off: no fused multiply-add unless the source asks for one, so
+# clang and GCC round the same expressions the same way.
 PREC ?= fp64
 MPI  ?= 0
 
@@ -7,7 +9,7 @@ CC_SERIAL = gcc
 CC_MPI    = mpicc
 CC        = $(if $(filter 1,$(MPI)),$(CC_MPI),$(CC_SERIAL))
 
-CFLAGS  = -std=c11 -O2 -Wall -Wextra -I$(BUILD)
+CFLAGS  = -std=c11 -O2 -ffp-contract=off -Wall -Wextra -I$(BUILD)
 LDLIBS  = -lm
 ifeq ($(PREC),fp32)
 CFLAGS += -DUSE_FP32
