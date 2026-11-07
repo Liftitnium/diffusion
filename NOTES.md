@@ -140,3 +140,12 @@ Surprises and side notes:
 - One group on the Mac is about 4% slower than the stage 2 code (extra scatter loop and per-group indexing). The Mac as a whole is also slower than two weeks ago (stage 2 code at 64^3: 2.30 s now vs 1.43 s then), so Mac timings are not comparable across days; use the cluster for timing.
 - squeue showed 2 CPUs for a --cpus-per-task=1 job after the October maintenance. Guess: Slurm allocates a full core with both SMT threads. Harmless for this serial test.
 - Local `make test` takes about 96 s, mostly the 128^3 one-group solve.
+
+## 2026-11-07 · Pinning -ffp-contract=off (owner decision, before the change)
+
+The owner chose to pin floating-point contraction off in every C build, including the oracle build in tests/compare_oracle.sh. Oracle source is unchanged; only its compile line gains the flag.
+
+Predictions:
+1. Cluster (GCC 12.3, -std=c11 already implies contraction off): every k is bit-identical to the stage 3 job 27734 log, e.g. --n 64 = 0.93408960976482414. The build_flags_hash changes anyway, because the compile line changes.
+2. Mac (Apple clang 21): the oracle regression becomes bit-identical=yes on all 3 cases, and Mac k values become bit-identical to the cluster's (64^3: 0.93408960976482414; 16^3: 0.93451365345537873).
+3. All existing checks still pass with relative errors in the same decades as before.
