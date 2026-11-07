@@ -149,3 +149,5 @@ Predictions:
 1. Cluster (GCC 12.3, -std=c11 already implies contraction off): every k is bit-identical to the stage 3 job 27734 log, e.g. --n 64 = 0.93408960976482414. The build_flags_hash changes anyway, because the compile line changes.
 2. Mac (Apple clang 21): the oracle regression becomes bit-identical=yes on all 3 cases, and Mac k values become bit-identical to the cluster's (64^3: 0.93408960976482414; 16^3: 0.93451365345537873).
 3. All existing checks still pass with relative errors in the same decades as before.
+
+Results (Mac, commit after 36c2aae, full make test): all three predictions right. Oracle regression bit-identical=yes on all 3 cases; every k printed by test_box is now digit-for-digit the same as the cluster's job 27734 log (e.g. 128^3 cube 0.934068390754932, two-group 32^3 1.110932723090788). The cluster rerun of prediction 1 comes with the stage 4 job. Mac make test: 158 s wall (slower than the 96 s before; the Mac is noisy, see stage 3 notes).
