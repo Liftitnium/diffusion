@@ -18,6 +18,8 @@ typedef struct {
     int     outer_iters;
     long    total_sweeps;  /* full sweeps: one red-black sweep of every group counts once */
     int     hit_cap;       /* 1 if max_outer was reached before both criteria held */
+    int     stalled_stop;  /* 1 if it stopped with dk exactly 0: k stopped moving at all,
+                            * so the k criterion may hold by stagnation, not convergence */
     accum_t last_dk;
     accum_t last_dsrc2;    /* squared relative L2 change of the fission source, last outer */
     PhaseTimes t;          /* wall time per phase; h2d and d2h stay 0 on the CPU */

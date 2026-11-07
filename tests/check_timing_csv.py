@@ -4,12 +4,12 @@ add up to t_total within 2%. Usage: check_timing_csv.py file.csv"""
 import csv
 import sys
 
-# The schema from docs/BUILD.md, plus hit_cap (added in stage 2).
+# The schema from docs/BUILD.md, plus hit_cap (stage 2) and stalled_stop (stage 5).
 SCHEMA = ("run_id date_utc git_commit build_flags_hash case precision_config device "
           "nodes mpi_ranks omp_threads node_name cpu_model gpu_model nx ny nz groups "
           "omega tol_k tol_src outer_iters inner_sweeps k_eff t_total t_per_outer "
           "t_sweep t_halo t_reduce t_h2d t_d2h bytes_per_sweep halo_bytes repeat_idx "
-          "hit_cap").split()
+          "hit_cap stalled_stop").split()
 PHASES = ("t_sweep", "t_halo", "t_reduce", "t_h2d", "t_d2h")
 TOL = 0.02
 
@@ -48,6 +48,8 @@ def main(path):
               f"reduce {float(row['t_reduce'])/total:.1%})")
         if row["hit_cap"] != "0":
             print(f"WARN {rid}: iteration cap was hit; k is not converged")
+        if row["stalled_stop"] != "0":
+            print(f"WARN {rid}: stopped with dk exactly 0 (k criterion met by stagnation)")
     return 1 if failures else 0
 
 

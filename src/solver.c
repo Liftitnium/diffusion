@@ -152,6 +152,7 @@ int power_iteration(const Grid *gp, const Problem *pb, const SolverOpts *opt,
     res->outer_iters  = converged ? it : opt->max_outer;
     res->total_sweeps = sweeps / pb->ng;   /* every group got the same count */
     res->hit_cap      = !converged;
+    res->stalled_stop = converged && dk == 0;
     res->last_dk      = dk;
     res->last_dsrc2   = dsrc2;
     free(fsrc);

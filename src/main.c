@@ -160,15 +160,18 @@ int main(int argc, char **argv)
 
         /* 17 significant digits recover every bit of an FP64 k. Printing
          * converts to double explicitly; the cast does not change a float value. */
-        printf("repeat=%d k_eff=%.17g outer_iters=%d inner_sweeps=%ld hit_cap=%d "
+        printf("repeat=%d k_eff=%.17g outer_iters=%d inner_sweeps=%ld hit_cap=%d stalled_stop=%d "
                "last_dk=%.3e last_dsrc=%.3e t_total=%.4f t_sweep=%.4f t_halo=%.4f t_reduce=%.4f\n",
-               rep, (double)res.k, res.outer_iters, res.total_sweeps, res.hit_cap,
+               rep, (double)res.k, res.outer_iters, res.total_sweeps, res.hit_cap, res.stalled_stop,
                (double)res.last_dk, sqrt((double)res.last_dsrc2),
                res.t.total, res.t.sweep, res.t.halo, res.t.reduce);
         if (res.hit_cap) {
             fprintf(stderr, "WARNING: iteration cap of %d outer iterations hit\n", opt.max_outer);
             status = 3;
         }
+        if (res.stalled_stop)   /* flagged, not failed: owner decision, stage 4 */
+            fprintf(stderr, "WARNING: stopped with dk exactly 0; k met its criterion by "
+                            "stagnation, not necessarily convergence\n");
 
         if (out) {
             RunRecord r = { 0 };
@@ -194,6 +197,7 @@ int main(int argc, char **argv)
             r.halo_bytes = 0;
             r.repeat_idx = rep;
             r.hit_cap = res.hit_cap;
+            r.stalled_stop = res.stalled_stop;
             if (csv_append(out, &r)) {
                 fprintf(stderr, "could not append to %s\n", out);
                 return finish(1);

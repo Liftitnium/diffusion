@@ -104,9 +104,9 @@ int csv_append(const char *path, const RunRecord *r)
                    "nodes,mpi_ranks,omp_threads,node_name,cpu_model,gpu_model,"
                    "nx,ny,nz,groups,omega,tol_k,tol_src,outer_iters,inner_sweeps,k_eff,"
                    "t_total,t_per_outer,t_sweep,t_halo,t_reduce,t_h2d,t_d2h,"
-                   "bytes_per_sweep,halo_bytes,repeat_idx,hit_cap\n");
+                   "bytes_per_sweep,halo_bytes,repeat_idx,hit_cap,stalled_stop\n");
     fprintf(f, "%s,%s,%s,%s,%s,%s,%s,%d,%d,%d,%s,%s,%s,%d,%d,%d,%d,%.17g,%.3e,%.3e,%d,%ld,%.17g,"
-               "%.6e,%.6e,%.6e,%.6e,%.6e,%.6e,%.6e,%zu,%zu,%d,%d\n",
+               "%.6e,%.6e,%.6e,%.6e,%.6e,%.6e,%.6e,%zu,%zu,%d,%d,%d\n",
             r->run_id, r->date_utc, r->git_commit, r->build_flags_hash, r->case_name,
             r->precision_config, r->device, r->nodes, r->mpi_ranks, r->omp_threads,
             r->node_name, r->cpu_model, r->gpu_model, r->nx, r->ny, r->nz, r->groups,
@@ -114,6 +114,6 @@ int csv_append(const char *path, const RunRecord *r)
             r->outer_iters, r->inner_sweeps, (double)r->k_eff,
             r->t.total, r->outer_iters > 0 ? r->t.total / r->outer_iters : (wtime_t)0,
             r->t.sweep, r->t.halo, r->t.reduce, r->t.h2d, r->t.d2h,
-            r->bytes_per_sweep, r->halo_bytes, r->repeat_idx, r->hit_cap);
+            r->bytes_per_sweep, r->halo_bytes, r->repeat_idx, r->hit_cap, r->stalled_stop);
     return fclose(f) != 0;
 }

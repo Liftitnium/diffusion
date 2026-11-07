@@ -1,5 +1,6 @@
 /* Wall-clock timers, run information and the one-row-per-run CSV writer.
- * The CSV columns follow the schema in docs/BUILD.md, plus hit_cap at the end. */
+ * The CSV columns follow the schema in docs/BUILD.md, plus hit_cap and
+ * stalled_stop at the end. */
 #ifndef TIMERS_H
 #define TIMERS_H
 
@@ -40,6 +41,7 @@ typedef struct {
     size_t  bytes_per_sweep, halo_bytes;
     int     repeat_idx;
     int     hit_cap;
+    int     stalled_stop;
 } RunRecord;
 
 /* Fill the fields that describe the machine and the moment: run_id, date_utc,

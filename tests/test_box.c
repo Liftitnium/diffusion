@@ -85,9 +85,10 @@ static double solve_pb(const Problem *pb, double lx, double ly, double lz, int n
         exit(1);
     }
     free(phi);
-    printf("     solve %d-group %gx%gx%g cm, %dx%dx%d: k=%.15f outer=%d sweeps=%ld last_dk=%.1e last_dsrc=%.1e%s\n",
+    printf("     solve %d-group %gx%gx%g cm, %dx%dx%d: k=%.15f outer=%d sweeps=%ld last_dk=%.1e last_dsrc=%.1e%s%s\n",
            pb->ng, lx, ly, lz, nx, ny, nz, (double)res.k, res.outer_iters, res.total_sweeps,
-           (double)res.last_dk, sqrt((double)res.last_dsrc2), res.hit_cap ? " CAP HIT" : "");
+           (double)res.last_dk, sqrt((double)res.last_dsrc2), res.hit_cap ? " CAP HIT" : "",
+           res.stalled_stop ? " STALLED STOP (dk = 0)" : "");
     if (res.hit_cap) {
         printf("FAIL iteration cap hit; result is not converged\n");
         ++failures;
