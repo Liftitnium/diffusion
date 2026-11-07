@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="680" height="420" font-family="sans-serif" font-size="12">
+<rect width="680" height="420" fill="white"/>
+<line x1="70" x2="450" y1="370.0" y2="370.0" stroke="#ddd"/>
+<text x="62" y="374.0" text-anchor="end">1e-2</text>
+<line x1="70" x2="450" y1="285.0" y2="285.0" stroke="#ddd"/>
+<text x="62" y="289.0" text-anchor="end">1e-1</text>
+<line x1="70" x2="450" y1="200.0" y2="200.0" stroke="#ddd"/>
+<text x="62" y="204.0" text-anchor="end">1e0</text>
+<line x1="70" x2="450" y1="115.0" y2="115.0" stroke="#ddd"/>
+<text x="62" y="119.0" text-anchor="end">1e1</text>
+<line x1="70" x2="450" y1="30.0" y2="30.0" stroke="#ddd"/>
+<text x="62" y="34.0" text-anchor="end">1e2</text>
+<line x1="101.7" x2="101.7" y1="30" y2="370" stroke="#eee"/>
+<text x="101.7" y="388" text-anchor="middle">32</text>
+<line x1="207.2" x2="207.2" y1="30" y2="370" stroke="#eee"/>
+<text x="207.2" y="388" text-anchor="middle">64</text>
+<line x1="312.8" x2="312.8" y1="30" y2="370" stroke="#eee"/>
+<text x="312.8" y="388" text-anchor="middle">128</text>
+<line x1="418.3" x2="418.3" y1="30" y2="370" stroke="#eee"/>
+<text x="418.3" y="388" text-anchor="middle">256</text>
+<rect x="70" y="30" width="380" height="340" fill="none" stroke="#333"/>
+<text x="260.0" y="410" text-anchor="middle">cells per side N (100 cm cube, one group)</text>
+<text x="18" y="200.0" text-anchor="middle" transform="rotate(-90 18 200.0)">|delta rho| (pcm)</text>
+<polyline points="101.7,269.0 207.2,143.7 312.8,81.3 418.3,48.7" fill="none" stroke="#c0392b" stroke-width="2"/>
+<rect x="96.7" y="264.0" width="10" height="10" fill="#c0392b"/>
+<rect x="202.2" y="138.7" width="10" height="10" fill="#c0392b"/>
+<rect x="307.8" y="76.3" width="10" height="10" fill="#c0392b"/>
+<rect x="413.3" y="43.7" width="10" height="10" fill="#c0392b"/>
+<line x1="465" x2="485" y1="50" y2="50" stroke="#c0392b" stroke-width="3"/>
+<text x="492" y="54">B vs A: FP32 incl. sums</text>
+<polyline points="101.7,296.9 207.2,223.0 312.8,276.1 418.3,202.1" fill="none" stroke="#1f6fb2" stroke-width="2"/>
+<circle cx="101.7" cy="296.9" r="5" fill="#1f6fb2"/>
+<circle cx="207.2" cy="223.0" r="5" fill="#1f6fb2"/>
+<circle cx="312.8" cy="276.1" r="5" fill="#1f6fb2"/>
+<circle cx="418.3" cy="202.1" r="5" fill="#1f6fb2"/>
+<line x1="465" x2="485" y1="72" y2="72" stroke="#1f6fb2" stroke-width="3"/>
+<text x="492" y="76">C vs A: FP32, FP64 sums</text>
+<polyline points="101.7,200.8 207.2,152.0 312.8,101.8 418.3,50.6" fill="none" stroke="#7a7a7a" stroke-width="2"/>
+<polygon points="101.7,194.8 95.7,205.8 107.7,205.8" fill="#7a7a7a"/>
+<polygon points="207.2,146.0 201.2,157.0 213.2,157.0" fill="#7a7a7a"/>
+<polygon points="312.8,95.8 306.8,106.8 318.8,106.8" fill="#7a7a7a"/>
+<polygon points="418.3,44.6 412.3,55.6 424.3,55.6" fill="#7a7a7a"/>
+<line x1="465" x2="485" y1="94" y2="94" stroke="#7a7a7a" stroke-width="3"/>
+<text x="492" y="98">A vs Aref: unfinished iteration</text>
+<text x="465" y="126" fill="#555">stopping rule tol_k 1e-6</text>
+</svg>
