@@ -172,3 +172,18 @@ Predictions (orders of magnitude, guesses from the reasoning below):
 6. make test in FP32 (both C and B): the box tests at FP32 tolerances (below) pass on the small meshes.
 
 Proposed FP32 test tolerance (owner to confirm): k against the discrete formula to 1e-4 relative (10 pcm) on 16^3 and 32^3 cubes, the 16x20x24 box and the three two-group cases, run at the spec defaults tol_k 1e-6, tol_src 1e-5. Reason: unfinished iteration alone should give about 3e-6 to 1e-5 there (prediction 1 scaled), roundoff less; a coupling or boundary bug shows at the percent level. Convergence order and axis swap are skipped in FP32: at tol_k 1e-6 the order ratio would measure iteration error, not discretization.
+
+## 2026-11-07 · Stage 4 local preview (Mac, N = 32 to 128, not the gate run)
+
+Run from 6d6fde6 plus the two scripts, --allow-dirty, CSVs kept in the scratchpad (not committed); four configurations at once on the Mac, so the times are contended and meaningless. Build: all three configurations compile with zero warnings under -Wdouble-promotion -Wconversion. FP32 make test (C and B): all box checks pass at 1e-4, relerr 1.5e-6 to 1.06e-5, the size of iteration error predicted.
+
+delta rho in pcm (k values are in the scratch CSVs; the cluster run will be committed):
+- A vs Aref (unfinished iteration): -0.98 (32), -3.67 (64), -14.29 (128). Prediction 1 (1, 3, 14) right.
+- C vs A: +0.07, +0.54, +0.13. Prediction 2 (below 1, about 1, a few) too high, and not monotonic.
+- B vs A: -0.15, -4.60, -24.94. Prediction 3 (tens at 128) right; growth about 5x to 30x per doubling.
+- Outer counts A / C / B: 94/94/89, 286/287/256, 935/932/814. C matches A as predicted; B stops 5-13% earlier.
+- bytes_per_sweep: FP32 exactly half of FP64 at every N (prediction 5 right).
+
+Surprises, with guesses (not tested):
+- C vs A is smaller than the unfinished-iteration error at every N, and non-monotonic. Guess: at tol_k 1e-6 the two runs stop at slightly different points (932 vs 935 outers at 128, each outer moving k by up to about 1e-6), so C vs A mixes roundoff with a stopping-point difference of the same size. The fixed-iteration comparison suggested in TOPIC.md (same outer count in both) would separate them.
+- B's error is negative and grows fast. Consistent with prediction 3's mechanism (float sums of N^3 small addends), but the sign is not explained yet.
