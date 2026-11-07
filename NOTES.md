@@ -116,3 +116,27 @@ Predictions:
 2. Two-group k matches the discrete formula to better than 1e-9 on all three meshes.
 3. SciPy eigs on the explicit 128 x 128 problem (4x4x4, 2 groups) agrees with the solver to about 1e-12, well inside the 1e-10 tolerance; a scattering-direction or chi bug would show as a percent-level difference.
 4. Cost: the thermal group dominates the leakage-free part of the spectrum less than the fast group (D2/h^2 is smaller relative to Sigma_a,2), so its Gauss-Seidel rate is faster; guess the outer count is within a factor of 2 of the one-group count on the same mesh.
+
+## 2026-11-07 · Stage 3 results
+
+Run: job 27734, `sbatch slurm/stage3_tests.sbatch` at bd80731 (clean), serial FP64 build, node haskell, GCC 12.3.0, SciPy-bundle/2023.07 (scipy 1.11.1, numpy 1.25.1). Full log stays on the cluster (slurm/logs/s3_tests_27734.out, gitignored); the numbers below are copied from it. Also run on the Mac (Apple clang, no scipy) before the cluster run.
+
+- Two-group discrete k: relerr 2.47e-12 (16^3), 7.37e-12 (32^3), 5.47e-12 (16x20x24) against tol 1e-9. **PASS**
+- SciPy eigs and numpy dense eigvals of M^-1 F vs the solver (tol-k 1e-13): 4x4x4 (128 unknowns) relerr 5.64e-13 / 5.63e-13; 3x4x5 (120 unknowns) 4.44e-13 / 4.42e-13, tol 1e-10. **PASS**
+- All stage 1 one-group checks still pass with the same numbers as the stage 1 run (cube relerr 2.79e-12 to 1.44e-10, order ratios 3.9976 to 3.9999, axis swap 3.6e-16).
+- Oracle regression (stage-1-pass built from git with the same gcc): all 3 cases bit-identical (e.g. --n 64: 0.93408960976482414 both).
+- Timing CSV check: 34 fields, phase sum within 2.0e-3 and 1.7e-3 of t_total (tol 2e-2).
+
+**Stage 3 gate: PASS** (pending the owner's tag).
+
+Against the predictions:
+1. Bit-identical to the oracle: right on the cluster (GCC), wrong on the Mac. Mac relerr is about 1e-16. Cause proven, not guessed: with clang's default FMA contraction the new expression shape is fused differently (the oracle object code has 8 fmadd/fmla); with -ffp-contract=off old and new code are bit-identical on the Mac too. Not a bug. Pinning the flag is an owner decision (BACKLOG), since it changes the oracle build flags.
+2. Two-group k within 1e-9: right, all three below 1e-11.
+3. SciPy agreement about 1e-12: right, about 5e-13 on both meshes. eigs and dense eigvals agree with each other to about 2e-15.
+4. Outer count within 2x of one group: right, closer than guessed (95 vs 96 at 16^3, 214 vs 224 at 32^3, 150 vs 154 on the box).
+
+Surprises and side notes:
+- The solver's k sits about 5e-13 below both eigensolvers on both small meshes, always on the same side. Guess, not tested: it is the stopping point of the power iteration at tol-k 1e-13 approaching from below, not a discretization difference.
+- One group on the Mac is about 4% slower than the stage 2 code (extra scatter loop and per-group indexing). The Mac as a whole is also slower than two weeks ago (stage 2 code at 64^3: 2.30 s now vs 1.43 s then), so Mac timings are not comparable across days; use the cluster for timing.
+- squeue showed 2 CPUs for a --cpus-per-task=1 job after the October maintenance. Guess: Slurm allocates a full core with both SMT threads. Harmless for this serial test.
+- Local `make test` takes about 96 s, mostly the 128^3 one-group solve.
