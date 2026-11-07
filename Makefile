@@ -78,19 +78,24 @@ env/build_info.txt: $(HELLO) $(DIFF) $(TEST_BOX)
 	   echo "compiler version:"; $(CC) --version 2>&1 | sed 's/^/  /'; \
 	   echo "uname: $$(uname -srm)"; } > $@
 
-# The box tests use FP64 tolerances; FP32 tolerances are defined in stage 4.
+# The timing run checks CSV rows, not k. FP32 cannot resolve 1e-12 (it would run
+# to the iteration cap), so it uses the spec default stopping rule.
+TIMING_TOL = $(if $(filter fp32,$(PREC)),--tol-k 1e-6 --tol-src 1e-5,--tol-k 1e-12 --tol-src 1e-10)
+
+# The box tests pick FP64 or FP32 tolerances themselves; the SciPy check and the
+# oracle regression compare at FP64 resolution, so they run only in FP64.
 test: all
 	@sh tests/test_hello.sh $(PREC) $(HELLO)
 	@rm -f $(BUILD)/test_timing.csv
-	@$(DIFF) --n 32 --repeat 2 --tol-k 1e-12 --tol-src 1e-10 --allow-dirty 1 \
+	@$(DIFF) --n 32 --repeat 2 $(TIMING_TOL) --allow-dirty 1 \
 	         --out $(BUILD)/test_timing.csv > /dev/null
 	@python3 tests/check_timing_csv.py $(BUILD)/test_timing.csv
-ifeq ($(PREC),fp64)
 	@$(TEST_BOX)
+ifeq ($(PREC),fp64)
 	@python3 tests/eig_scipy.py $(DIFF)
 	@sh tests/compare_oracle.sh $(DIFF) $(CC_SERIAL)
 else
-	@echo "SKIP box tests for PREC=$(PREC): FP32 tolerances are set in stage 4"
+	@echo "SKIP scipy eigensolver and oracle regression for PREC=$(PREC): FP64 resolution"
 endif
 
 clean:
