@@ -10,3 +10,4 @@ Ideas parked until a tier is complete. Do not work from this during a stage.
 - Fine-mesh reference runs: at fixed tol_k the true k error grows about 4x per halving of h; pick tol_k for 256^3 and above from the measured trend before stage 4.
 - nvcc contraction: pick the matching choice for CUDA builds (nvcc fuses by default; --fmad=false) in stage 5, so GPU and CPU round alike by rule.
 - Test the reduce-phase hypothesis (latency-bound ordered sums): compare against a version with 4 independent accumulators. Changes summation order, so it is a precision-study question, not a free speedup.
+- Stage 4 follow-up: fixed-iteration comparison (A, C, B after exactly the same number of outers) and/or C at a tighter rule, so C's sub-pcm roundoff is not mixed with the 57 pcm stopping-rule error. Also explain B's negative sign and its dk = 0 stops. Precision-study work (stage 11), not stage 5.
