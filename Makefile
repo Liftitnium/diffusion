@@ -1,4 +1,4 @@
-# make [PREC=fp64|fp32] [ACC=real] [MPI=1 | GPU=1]   |   make test   |   make clean
+# make [PREC=fp64|fp32] [ACC=real] [MPI=1] [OMP=1 | GPU=1]   |   make test   |   make clean
 # PREC=fp32 is configuration C (FP32 arithmetic, FP64 reductions);
 # PREC=fp32 ACC=real is configuration B (FP32 reductions too).
 # Same optimization flags for every precision; never -ffast-math.
@@ -7,6 +7,7 @@
 PREC ?= fp64
 ACC  ?= double
 MPI  ?= 0
+OMP  ?= 0
 GPU  ?= 0
 
 # GPU=1: the CUDA toolkit on this cluster exists only inside the course
@@ -34,6 +35,17 @@ endif
 ifeq ($(GPU),1)
 CFLAGS += -DUSE_CUDA
 endif
+# OpenMP (stage 6): GCC on the cluster; on macOS, Apple clang with Homebrew's
+# libomp (already installed, not a new dependency).
+ifeq ($(OMP),1)
+ifeq ($(shell uname -s),Darwin)
+LIBOMP  = /opt/homebrew/opt/libomp
+CFLAGS += -Xpreprocessor -fopenmp -I$(LIBOMP)/include
+LDLIBS += -L$(LIBOMP)/lib -lomp
+else
+CFLAGS += -fopenmp
+endif
+endif
 
 # CUDA (GPU=1). sm_89: RTX 6000 Ada on haskell; sm_120: RTX PRO 6000 Blackwell
 # on julia. --fmad=false matches -ffp-contract=off on the CPU, so a GPU sweep
@@ -48,7 +60,7 @@ NVFLAGS   = -std=c++17 -O2 --fmad=false $(CUDA_ARCH) -I$(BUILD) \
 CUDA_HOME = /usr/local/cuda
 GPU_LIBS  = -L$(CUDA_HOME)/lib64 -Wl,-rpath,$(CUDA_HOME)/lib64 -lcudart -lstdc++
 
-BUILD    = build/$(PREC)$(if $(filter real,$(ACC)),-accreal,)$(if $(filter 1,$(MPI)),-mpi,)$(if $(filter 1,$(GPU)),-gpu,)
+BUILD    = build/$(PREC)$(if $(filter real,$(ACC)),-accreal,)$(if $(filter 1,$(MPI)),-mpi,)$(if $(filter 1,$(OMP)),-omp,)$(if $(filter 1,$(GPU)),-gpu,)
 HEADERS  = $(wildcard src/*.h)
 CORE     = src/grid.c src/problem.c src/solver.c src/timers.c
 BUILD_ID = $(BUILD)/build_id.h
@@ -57,6 +69,7 @@ DIFF     = $(BUILD)/diff
 TEST_BOX = $(BUILD)/test_box
 GPU_OBJ  = $(BUILD)/gpu.o
 TEST_GPU = $(BUILD)/test_gpu
+TEST_OMP = $(BUILD)/test_omp
 # The GPU object and libraries, or nothing, without changing CPU compile lines.
 WITH_GPU = $(if $(filter 1,$(GPU)), $(GPU_OBJ))
 GPU_LINK = $(if $(filter 1,$(GPU)), $(GPU_LIBS))
@@ -64,12 +77,13 @@ GPU_LINK = $(if $(filter 1,$(GPU)), $(GPU_LIBS))
 # Each command is defined once, so build_info.txt records exactly what ran.
 CMD_HELLO    = $(CC) $(CFLAGS) src/hello.c -o $(HELLO)
 CMD_DIFF     = $(CC) $(CFLAGS) src/main.c $(CORE)$(WITH_GPU) -o $(DIFF) $(LDLIBS)$(GPU_LINK)
+CMD_TEST_OMP = $(CC_SERIAL) $(filter-out -DUSE_MPI,$(CFLAGS)) tests/test_omp.c $(CORE) -o $(TEST_OMP) $(LDLIBS)
 CMD_GPU_OBJ  = $(NVCC) $(NVFLAGS) -c src/gpu.cu -o $(GPU_OBJ)
 CMD_TEST_GPU = $(CC_SERIAL) $(filter-out -DUSE_MPI,$(CFLAGS)) tests/test_gpu.c $(CORE) $(GPU_OBJ) -o $(TEST_GPU) $(LDLIBS) $(GPU_LIBS)
 # test_box never calls MPI_Init, so it is always a serial build (no MPI_Wtime).
 CMD_TEST_BOX = $(CC_SERIAL) $(filter-out -DUSE_MPI,$(CFLAGS)) tests/test_box.c $(CORE) -o $(TEST_BOX) $(LDLIBS)
 
-all: $(HELLO) $(DIFF) $(TEST_BOX) $(if $(filter 1,$(GPU)),$(TEST_GPU)) env/build_info.txt
+all: $(HELLO) $(DIFF) $(TEST_BOX) $(if $(filter 1,$(GPU)),$(TEST_GPU)) $(if $(filter 1,$(OMP)),$(TEST_OMP)) env/build_info.txt
 
 $(BUILD):
 	mkdir -p $(BUILD)
@@ -82,6 +96,9 @@ $(DIFF): src/main.c $(CORE) $(HEADERS) $(BUILD_ID)$(WITH_GPU) | $(BUILD)
 
 $(GPU_OBJ): src/gpu.cu $(HEADERS) | $(BUILD)
 	$(CMD_GPU_OBJ)
+
+$(TEST_OMP): tests/test_omp.c $(CORE) $(HEADERS) | $(BUILD)
+	$(CMD_TEST_OMP)
 
 $(TEST_GPU): tests/test_gpu.c $(CORE) $(HEADERS) $(GPU_OBJ) | $(BUILD)
 	$(CMD_TEST_GPU)
@@ -104,15 +121,17 @@ $(TEST_BOX): tests/test_box.c $(CORE) $(HEADERS) | $(BUILD)
 
 # Recorded on every build so a result can be traced to its exact compiler lines.
 .PHONY: env/build_info.txt
-env/build_info.txt: $(HELLO) $(DIFF) $(TEST_BOX) $(if $(filter 1,$(GPU)),$(TEST_GPU))
+env/build_info.txt: $(HELLO) $(DIFF) $(TEST_BOX) $(if $(filter 1,$(GPU)),$(TEST_GPU)) $(if $(filter 1,$(OMP)),$(TEST_OMP))
 	@mkdir -p env
 	@{ echo "date_utc: $$(date -u +%Y-%m-%dT%H:%M:%SZ)"; \
 	   echo "git_commit: $$(git rev-parse --short HEAD)$$(git diff --quiet HEAD || echo '-dirty')"; \
-	   echo "PREC=$(PREC) ACC=$(ACC) MPI=$(MPI) GPU=$(GPU)"; \
+	   echo "PREC=$(PREC) ACC=$(ACC) MPI=$(MPI) OMP=$(OMP) GPU=$(GPU)"; \
+	   echo "OMP_NUM_THREADS=$$OMP_NUM_THREADS OMP_PROC_BIND=$$OMP_PROC_BIND OMP_PLACES=$$OMP_PLACES"; \
 	   sed -n 's/#define BUILD_FLAGS_HASH "\(.*\)"/build_flags_hash: \1/p' $(BUILD_ID); \
 	   echo "compile lines:"; \
 	   echo "  $(CMD_HELLO)"; echo "  $(CMD_DIFF)"; echo "  $(CMD_TEST_BOX)"; \
 	   $(if $(filter 1,$(GPU)),echo "  $(CMD_GPU_OBJ)"; echo "  $(CMD_TEST_GPU)";) \
+	   $(if $(filter 1,$(OMP)),echo "  $(CMD_TEST_OMP)";) \
 	   echo "compiler version:"; $(CC) --version 2>&1 | sed 's/^/  /'; \
 	   $(if $(filter 1,$(GPU)),echo "nvcc version:"; $(NVCC) --version 2>&1 | sed 's/^/  /';) \
 	   echo "uname: $$(uname -srm)"; } > $@
@@ -140,9 +159,12 @@ test: all
 	         --out $(BUILD)/test_timing.csv > /dev/null
 	@python3 tests/check_timing_csv.py $(BUILD)/test_timing.csv
 	@$(TEST_BOX)
+ifeq ($(OMP),1)
+	@$(TEST_OMP)
+endif
 ifeq ($(PREC),fp64)
 	@python3 tests/eig_scipy.py $(DIFF)
-	@sh tests/compare_oracle.sh $(DIFF) $(CC_SERIAL)
+	@OMP_NUM_THREADS=1 sh tests/compare_oracle.sh $(DIFF) $(CC_SERIAL)
 else
 	@echo "SKIP scipy eigensolver and oracle regression for PREC=$(PREC): FP64 resolution"
 endif
