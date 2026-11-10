@@ -258,3 +258,20 @@ Predictions:
 8. Phase split on the GPU at 256^3: sweep about 80%, reduce about 10%, halo under 5%; at 16^3 the ghost launches and copies are a large share, because each launch costs microseconds whatever its size.
 
 2026-11-10, environment finding: the course CUDA module is an Apptainer container, not an installed toolkit (see env/modules_gpu.sh for the probe). Consequence for comparisons: GPU-build binaries (including their CPU path, --device cpu) are compiled by the container's gcc 13.3.0, not the EESSI GCC 12.3.0 used for every CPU result so far. With -ffp-contract=off and the x86-64 baseline (no FMA instructions), I expect the same CPU bits from both compilers; test_gpu's CPU runs will show it (one-group 64^3 after 50 outers should match the GCC 12.3 binary).
+
+## 2026-11-10 · Stage 5 test job (haskell, job 28211, e120df6)
+
+First real nvcc compile: all GPU binaries (FP64 and FP32) built with no warnings or errors. Device: NVIDIA RTX 6000 Ada Generation, cc 8.9, 49140 MiB, driver 580.126.09, memory clock 10001 MHz; nvcc 12.8.93; container gcc 13.3.0. The whole job took 20 s.
+
+- Copy-kernel bandwidth: 811.0 GB/s (FP64 arrays), 797.9 GB/s (FP32). Prediction 4 (800-900) right.
+- GPU vs CPU after the same outer count: 1-group 64^3, 50 outers: k relerr 3.80e-14, flux 1.92e-14. 2-group 32x40x48, 30 outers: k 1.03e-15, flux 6.77e-15. All PASS (tolerances 1e-12 and 1e-10). Not bit-identical.
+- GPU vs CPU converged: 1-group 16x20x24: k 2.77e-15, flux 5.52e-15, both 154 outers; 2-group 16^3: k 9.99e-15, flux 5.01e-15, both 95 outers. All PASS.
+- Determinism, 2-group 64^3, 40 outers: k and flux bit-identical, FP64 and FP32. PASS.
+- Timing CSV with --device gpu at 32^3: 35 fields, phase sum within 6e-4 to 1.7e-3 of t_total. PASS.
+
+Against the predictions:
+1. GPU vs CPU differences of 1e-16 to 1e-15: right for the 2-group and converged cases, about 30x too small for 1-group 64^3 (k 3.8e-14). Likely cause (a guess, consistent with the size): the CPU's one serial sum over 262,144 cells rounds with an error of order sqrt(n) x u = 512 x 1.1e-16 = 6e-14, while the GPU's tree sum is far more accurate; so the difference is mostly the CPU's summation error, not the GPU's. Still far inside both tolerances, and well below the 1e-13 flux level I said would point at a sweep bug.
+2. Same outer count when converged: right (154 and 95).
+3. Bit-identical on one GPU: right. The julia half is still to run.
+- Compiler check: the GPU binary's CPU path (container gcc 13.3) gives the same k as the GCC 12.3 builds on the converged cases (0.92251596785958001 for the 16x20x24 box, the oracle-regression value; 1.1113114083690503 for 2-group 16^3). As predicted.
+- At 32^3 the GPU spends 31-38% of its time in the ghost-refresh launches and only 30-37% in sweeps: launch overhead dominates tiny meshes (prediction 8, small-N part).
