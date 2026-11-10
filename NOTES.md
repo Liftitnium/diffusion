@@ -302,3 +302,18 @@ Surprises:
 - GPU vs CPU k difference grows with N (7e-16 at 32^3 to 7.5e-13 at 256^3), consistent with the CPU's serial-sum error of order sqrt(N^3) x u (1.6e-13 at 128^3, 4.5e-13 at 256^3). At 512^3 it would likely pass 1e-12: the BUILD.md tolerance then measures the CPU's summation, not the GPU. Worth knowing before stage 9.
 - CPU per outer at 128^3 is 22.1 ms here versus 51 ms in stage 4 (four tasks sharing the node then). Stage 4's CPU timings were contended, as noted; these are the cleaner CPU numbers.
 - The julia cross-GPU bit check (prediction 3, second half) did not run: QOSMaxGRESPerUser allows one GPU per user at a time, and julia was then reserved for another job. Cancelled (28225); parked in BACKLOG.
+
+## 2026-11-10 · Stage 6 design and predictions (before any threaded run)
+
+Owner decisions: stage 5 tagged; keep --fmad=false.
+
+Design: make OMP=1 is a separate build (build/<prec>-omp); the serial and GPU builds are unchanged. src/threads.h holds the pragmas as macros (empty without OpenMP, so serial builds stay warning-free). Every loop over cells (sweep half-sweeps, ghost faces, flux initialization, both update_source passes) is `parallel for collapse(2) schedule(static)` over (k, j) rows, as BUILD.md asks; the flux initialization is the first touch, with the same split. Reductions: no `omp reduction` clause (GCC combines those in thread-arrival order, which is neither deterministic nor free of atomics); each thread sums its own contiguous rows in the serial order into part[tid], and the partials are added in thread order. On macOS the build uses Apple clang plus Homebrew libomp (already installed); on the cluster GCC 12.3 -fopenmp.
+
+Checks: tests/test_omp.c (2, 3, 4, 8 threads vs 1 on 1-group 64^3 after 50 outers and 2-group 17x19x23 converged: k 1e-12, flux 1e-10, same outer count; two 8-thread runs bit for bit) plus the whole make test in the OMP build, with the oracle regression run at OMP_NUM_THREADS=1.
+
+Predictions:
+1. One thread is bit-identical to the serial build: the oracle regression says bit-identical=yes on all 3 cases under OMP_NUM_THREADS=1, on the Mac and the cluster.
+2. The serial build's results do not change at all (same k as stage 5's CPU rows), since without OpenMP part[0] receives the same serial sum.
+3. More threads: k differs from 1 thread by about 1e-16 to 1e-14 relative (only the order of adding thread partials changes; the sweeps themselves do the same arithmetic in any order of rows), flux by about 1e-15; never bit-identical for 2+ threads. Same outer counts. Two 8-thread runs bit-identical.
+4. Speedup (cluster, 128^3, default rule, FP64): about 1.9x on 2 threads, 3.5x on 4, 6x on 8; beyond that it depends on caches. Guess: 128^3 (about 35 MB of phi + fsrc) fits in the L3 caches of a few EPYC CCDs, so it keeps scaling well to 32 threads (above 20x); 256^3 (about 280 MB) does not fit and flattens once DRAM bandwidth saturates, guess 10-15x at 32 threads.
+5. FP32 gains more from threads than FP64 at 256^3 (bandwidth-bound once saturated), so the FP64/FP32 time ratio grows from about 1.3x on 1 thread (stage 5: 22.1 vs 17.0 ms per outer at 128^3) toward 2x at 32 threads.
