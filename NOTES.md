@@ -362,3 +362,23 @@ Predictions:
 3. The sweeps themselves give the same bits on any rank count: every cell's update reads the same neighbour values as the serial code if the halo is exchanged before each colour. If I had made the single-exchange mistake, the flux would differ at the 1e-6 to 1e-4 level and the outer counts would change; these tests would catch it.
 4. nz = 7 on 8 ranks exits 2 within seconds; nz = 8 on 8 ranks gives the same k as one rank to about 1e-15.
 5. Timing (not a gate item): the halo share rises with ranks because each sweep now waits on two message pairs per group; on one node the messages are memory copies through shared memory, so I expect halo under 10% at 64^3 on 4 ranks. Inter-node cost is stage 9's question.
+
+## 2026-11-10 · Stage 7 cluster results (job 28236, 6ae113f)
+
+`sbatch slurm/stage7_mpi.sbatch`, COMPLETED in 1:32. Nodes: fortran (the new node) and haskell, 4 ranks each; 8-rank runs span both. One build warning: p1 unused in the FP32 test_mpi (fixed after the run; test code only).
+
+- test_mpi, 1 rank: bit-identical to serial (k and flux) on all three cases.
+- 2, 4, 8 ranks vs serial: 1-group 64^3 after 50 outers k 4.17e-14, 4.67e-14, 4.53e-14, flux 1.7e-14, 8.9e-15, 2.2e-14; 2-group 17x19x23 converged (uneven slabs) k 1.4e-15 to 3.6e-15, flux 1.0e-15 to 3.7e-15; 1-group 16x16x8 converged (one plane per rank at 8) k 2.5e-15 to 4.5e-15. Same outer counts everywhere. All PASS (1e-12, 1e-10).
+- Determinism at 1, 2, 4, 8 ranks (FP64) and 4 ranks (FP32): bit-identical. PASS.
+- One rank of the MPI build: k = 0.93408960976482414, the oracle value, 738 outers.
+- 8 ranks on nz = 8: works (k 0.81367126715266502, 99 outers, exit 0). 8 ranks on nz = 7: one message from rank 0, every task exits 2 on both nodes, no hang.
+- Timing CSV on 4 ranks: complete, phase sum within 2e-5; halo_bytes 110976 per sweep.
+
+**Stage 7 check: PASS** (same k and flux as the serial code on 1, 2, 4, 8 ranks; uneven slabs; rank count equal to nz works, greater than nz stops with a clear error).
+
+Against the predictions:
+1. One rank bit-identical to serial and oracle: right.
+2. k about 1e-14 at 64^3, 1e-15 converged; flux about 1e-14: right. The 64^3 values are exactly the stage 6 thread values (4.17e-14 for 2, 4.67e-14 for 4, 4.53e-14 for 8): slabs of whole planes and threads over (k, j) rows cut the same sum at the same places when nz divides evenly, so the partial sums are the same numbers.
+3. Sweeps identical on any rank count: consistent with the data (flux differences at the 1e-15 level, same outer counts); a single exchange per sweep would have shown 1e-6 or more.
+4. nz = 7 exits 2 at once: right.
+5. Halo under 10% at 64^3 on 4 ranks: not measured as planned, and the measurement I did get is alarming. The 32^3 timing run on 4 ranks took 5.1 s (serial: about 0.06 s), with halo 87.6% and reduce 12.1%. That is about 2 ms per halo exchange and about 1.3 ms per Allgather, far above a normal network latency (tens of microseconds). I do not know where the 4 ranks ran (2 per node or 4 on one) or which transport OpenMPI chose. Not a stage 7 gate item, but it decides stage 9; to investigate before any scaling run: a ping-pong between two ranks on one node and on two nodes, and the OpenMPI transport (ompi_info, OMPI_MCA_pml/btl settings, UCX).
