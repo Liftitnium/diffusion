@@ -1,5 +1,6 @@
 #include <stdlib.h>
 #include "solver.h"
+#include "threads.h"
 
 /* One red-black Gauss-Seidel/SOR half-sweep of group g over the cells with
  * (i + j + k) % 2 == color. Every neighbour of a cell has the other colour, so
@@ -18,6 +19,7 @@ static void rb_half_sweep(const Grid *gp, const Problem *pb, int g, real omega, 
     const size_t sj = gp->stride_j, sk = gp->stride_k;
     store_t *ph = phi + (size_t)g * gp->ngrid;
 
+    OMP_PARALLEL_FOR_ROWS
     for (int k = 1; k <= gp->nz; ++k)
         for (int j = 1; j <= gp->ny; ++j) {
             int i0 = 1 + ((1 + j + k + color) & 1);   /* first i of this colour */
@@ -49,32 +51,59 @@ static real cell_fission(const Grid *gp, const Problem *pb, const store_t *phi, 
 
 /* Recompute the fission source from phi, normalize both so the source sums to 1,
  * and return the raw (pre-normalization) source total. Also returns the squared
- * L2 norms of the change in the normalized source and of the new source. */
+ * L2 norms of the change in the normalized source and of the new source.
+ *
+ * Sums: each thread adds its own contiguous rows in the serial order into a
+ * partial, and the partials are added in thread order. That is deterministic for
+ * a fixed thread count and, with one thread (or no OpenMP), exactly the serial
+ * sum. part holds 3 * max_threads() values. No omp reduction clause and no
+ * atomics: those combine in whatever order the threads finish. */
 static accum_t update_source(const Grid *gp, const Problem *pb, store_t *phi, store_t *fsrc,
-                             accum_t *diff2, accum_t *norm2)
+                             accum_t *part, accum_t *diff2, accum_t *norm2)
 {
+    const int nt = max_threads();
+    for (int t = 0; t < 3 * nt; ++t) part[t] = 0;
+
+    OMP_PARALLEL
+    {
+        accum_t s = 0;
+        OMP_FOR_ROWS
+        for (int k = 1; k <= gp->nz; ++k)
+            for (int j = 1; j <= gp->ny; ++j)
+                for (int i = 1; i <= gp->nx; ++i)
+                    s += (accum_t)cell_fission(gp, pb, phi, IDX(gp, 0, i, j, k));
+        part[thread_id()] = s;
+    }
     accum_t total = 0;
-    for (int k = 1; k <= gp->nz; ++k)
-        for (int j = 1; j <= gp->ny; ++j)
-            for (int i = 1; i <= gp->nx; ++i)
-                total += (accum_t)cell_fission(gp, pb, phi, IDX(gp, 0, i, j, k));
+    for (int t = 0; t < nt; ++t) total += part[t];
 
     const real scale = (real)(1 / total);
-    accum_t d2 = 0, n2 = 0;
-    for (int k = 1; k <= gp->nz; ++k)
-        for (int j = 1; j <= gp->ny; ++j)
-            for (int i = 1; i <= gp->nx; ++i) {
-                size_t c = IDX(gp, 0, i, j, k);
-                for (int g = 0; g < pb->ng; ++g) {
-                    size_t cg = (size_t)g * gp->ngrid + c;
-                    phi[cg] = (store_t)((real)phi[cg] * scale);
+    OMP_PARALLEL
+    {
+        accum_t d2 = 0, n2 = 0;
+        OMP_FOR_ROWS
+        for (int k = 1; k <= gp->nz; ++k)
+            for (int j = 1; j <= gp->ny; ++j)
+                for (int i = 1; i <= gp->nx; ++i) {
+                    size_t c = IDX(gp, 0, i, j, k);
+                    for (int g = 0; g < pb->ng; ++g) {
+                        size_t cg = (size_t)g * gp->ngrid + c;
+                        phi[cg] = (store_t)((real)phi[cg] * scale);
+                    }
+                    real s = cell_fission(gp, pb, phi, c);
+                    accum_t d = (accum_t)s - (accum_t)fsrc[c];
+                    d2 += d * d;
+                    n2 += (accum_t)s * (accum_t)s;
+                    fsrc[c] = (store_t)s;
                 }
-                real s = cell_fission(gp, pb, phi, c);
-                accum_t d = (accum_t)s - (accum_t)fsrc[c];
-                d2 += d * d;
-                n2 += (accum_t)s * (accum_t)s;
-                fsrc[c] = (store_t)s;
-            }
+        part[nt + thread_id()] = d2;
+        part[2 * nt + thread_id()] = n2;
+    }
+    accum_t d2 = 0, n2 = 0;
+    for (int t = 0; t < nt; ++t) {
+        d2 += part[nt + t];
+        n2 += part[2 * nt + t];
+    }
     *diff2 = d2;
     *norm2 = n2;
     return total;
@@ -85,22 +114,30 @@ int power_iteration(const Grid *gp, const Problem *pb, const SolverOpts *opt,
 {
     /* The fission source is one value per cell, not per group: one padded block. */
     store_t *fsrc = calloc(gp->ngrid, sizeof(store_t));
-    if (!fsrc) return 1;
+    accum_t *part = calloc(3 * (size_t)max_threads(), sizeof(accum_t));
+    if (!fsrc || !part) {
+        free(fsrc);
+        free(part);
+        return 1;
+    }
 
     PhaseTimes t = { 0 };
     wtime_t t_start = wtime_now(), t0;
 
     /* Flat positive guess in every group; the first update_source normalizes it.
      * fsrc starts at zero, so the first source change is 100% and can never stop
-     * the loop. */
-    for (int g = 0; g < pb->ng; ++g)
+     * the loop. With OpenMP this loop is the first touch of phi, in the same row
+     * split as the sweeps, so each thread's rows are placed near its core. */
+    for (int g = 0; g < pb->ng; ++g) {
+        OMP_PARALLEL_FOR_ROWS
         for (int k = 1; k <= gp->nz; ++k)
             for (int j = 1; j <= gp->ny; ++j)
                 for (int i = 1; i <= gp->nx; ++i)
                     phi[IDX(gp, g, i, j, k)] = (store_t)R(1.0);
+    }
     accum_t d2, n2;
     t0 = wtime_now();
-    update_source(gp, pb, phi, fsrc, &d2, &n2);
+    update_source(gp, pb, phi, fsrc, part, &d2, &n2);
     t.reduce += wtime_now() - t0;
 
     /* k is a ratio of reductions, so it lives in accum_t, like the sums. */
@@ -128,7 +165,7 @@ int power_iteration(const Grid *gp, const Problem *pb, const SolverOpts *opt,
         /* The old source was normalized to sum 1, so the ratio of totals is just
          * the new total. */
         t0 = wtime_now();
-        accum_t total = update_source(gp, pb, phi, fsrc, &d2, &n2);
+        accum_t total = update_source(gp, pb, phi, fsrc, part, &d2, &n2);
         t.reduce += wtime_now() - t0;
         accum_t k_new = k * total;
         dk = k_new > k ? k_new - k : k - k_new;
@@ -155,6 +192,7 @@ int power_iteration(const Grid *gp, const Problem *pb, const SolverOpts *opt,
     res->stalled_stop = converged && dk == 0;
     res->last_dk      = dk;
     res->last_dsrc2   = dsrc2;
+    free(part);
     free(fsrc);
     return 0;
 }

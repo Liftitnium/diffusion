@@ -1,5 +1,6 @@
 #include <stdlib.h>
 #include "grid.h"
+#include "threads.h"
 
 void grid_init(Grid *gp, int nx, int ny, int nz, int ng, real lx, real ly, real lz)
 {
@@ -24,16 +25,19 @@ void grid_zero_flux_ghosts(const Grid *gp, store_t *a, int g)
 {
     const int nx = gp->nx, ny = gp->ny, nz = gp->nz;
 
+    OMP_PARALLEL_FOR_ROWS
     for (int k = 1; k <= nz; ++k)
         for (int j = 1; j <= ny; ++j) {
             a[IDX(gp, g, 0, j, k)]      = -a[IDX(gp, g, 1, j, k)];
             a[IDX(gp, g, nx + 1, j, k)] = -a[IDX(gp, g, nx, j, k)];
         }
+    OMP_PARALLEL_FOR_ROWS
     for (int k = 1; k <= nz; ++k)
         for (int i = 1; i <= nx; ++i) {
             a[IDX(gp, g, i, 0, k)]      = -a[IDX(gp, g, i, 1, k)];
             a[IDX(gp, g, i, ny + 1, k)] = -a[IDX(gp, g, i, ny, k)];
         }
+    OMP_PARALLEL_FOR_ROWS
     for (int j = 1; j <= ny; ++j)
         for (int i = 1; i <= nx; ++i) {
             a[IDX(gp, g, i, j, 0)]      = -a[IDX(gp, g, i, j, 1)];
