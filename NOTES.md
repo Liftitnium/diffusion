@@ -275,3 +275,30 @@ Against the predictions:
 3. Bit-identical on one GPU: right. The julia half is still to run.
 - Compiler check: the GPU binary's CPU path (container gcc 13.3) gives the same k as the GCC 12.3 builds on the converged cases (0.92251596785958001 for the 16x20x24 box, the oracle-regression value; 1.1113114083690503 for 2-group 16^3). As predicted.
 - At 32^3 the GPU spends 31-38% of its time in the ghost-refresh launches and only 30-37% in sweeps: launch overhead dominates tiny meshes (prediction 8, small-N part).
+
+## 2026-11-10 · Stage 5 timing run (haskell, job 28224, d061bf9)
+
+`sbatch slurm/stage5_gpu.sbatch`, COMPLETED in 3:43, exit 0. Tests inside the job passed again (same as job 28211). 60 rows in results/stage5.csv, all from d061bf9 (clean), none capped, none stalled. GPU RTX 6000 Ada; CPU path = same binary, one core of the EPYC 9755, container gcc 13.3. Default stopping rule, 3 repeats; spread between repeats under 3% except CPU 16^3 and 32^3 (up to 16%, first repeat slow). Copy bandwidth from job 28211: 811 GB/s FP64, 798 GB/s FP32. Numbers below are medians from analysis/stage5_timing.py.
+
+Time per outer iteration, GPU vs one CPU core:
+- FP64: 16^3 0.129 vs 0.037 ms (GPU 0.3x), 32^3 0.131 vs 0.264 (2.0x), 64^3 0.180 vs 2.04 (11.3x), 128^3 0.488 vs 22.1 (45x), 256^3 6.81 ms (CPU not rerun; against stage 4's contended 0.397 s: 58x).
+- FP32: 16^3 0.129 vs 0.038 (0.3x), 32^3 0.126 vs 0.269 (2.1x), 64^3 0.135 vs 2.10 (15.6x), 128^3 0.324 vs 17.0 (53x), 256^3 3.58 ms (against stage 4 C: 77x).
+Same outer count as the CPU at every N and precision.
+
+Sweep effective bandwidth (compulsory bytes / time per full sweep), % of copy: FP64 1%, 10%, 44%, 85%, 52% for N = 16..256; FP32 1%, 6%, 37%, 76%, 56%.
+GPU phase split at 256^3: FP64 sweep 70%, halo 3%, reduce 26%; FP32 sweep 63%, halo 4%, reduce 33%. At 16^3-32^3: sweep about 30-37%, halo 34-39%, reduce 14-15%, d2h 13-17%.
+GPU vs CPU k (FP64): 7e-16 (32^3), 2.5e-15 (64^3), 2.8e-13 (128^3), 7.5e-13 (256^3, against stage 4's GCC 12.3 CPU row). FP32 (config C): 1.0e-14 (128^3), 1.1e-11 (256^3, about 0.001 pcm).
+
+**Stage 5 check: PASS.** GPU and CPU FP64 k agree within the iteration tolerance on the analytic box (at most 7.5e-13; same outer counts); flux after the same sweeps at 64^3 differs by 1.9e-14 (tolerance 1e-10); two GPU runs are bit-identical (FP64 and FP32); sweep bandwidth computed and compared with the copy kernel (above).
+
+Against the predictions:
+4. Copy bandwidth 800-900 GB/s: right (811).
+5. Sweep at 35-55% of copy: right at 256^3 (52%, 56%), wrong at 128^3 (85%, 76%). Guess, not tested: at 128^3 one FP64 array is 17.6 MB and the whole working set (phi + fsrc, about 35 MB) fits in the card's L2 cache (96 MB on this GPU, from memory, unverified), so most of the doubled red-black traffic never reaches DRAM; at 256^3 each array is 141 MB and it does. A 192^3 run (working set about 120 MB) would sit between.
+6. FP32 1.6-2x faster at 256^3: right, 1.90x per outer, 2.12x per sweep.
+7. Crossover: right, CPU wins at 16^3 (GPU 0.3x), GPU wins from 32^3 (2x). The GPU floor is 0.13 ms per outer at both 16^3 and 32^3, inside the guessed 0.1-0.2 ms. Speedup at 256^3: 58x FP64, 77x FP32, against my 60-100x; the CPU side is stage 4's contended run, so this is approximate.
+8. Phase split at 256^3, sweep about 80% and reduce about 10%: wrong for reduce, 26% (FP64) and 33% (FP32). Guess, not tested: interior_idx does 64-bit integer division and modulo for every cell in both reduction passes, and GPUs have no hardware integer divide; the passes also read the flux and the source once more each. Small meshes: launch overhead dominates as predicted (ghost launches 34-39%).
+
+Surprises:
+- GPU vs CPU k difference grows with N (7e-16 at 32^3 to 7.5e-13 at 256^3), consistent with the CPU's serial-sum error of order sqrt(N^3) x u (1.6e-13 at 128^3, 4.5e-13 at 256^3). At 512^3 it would likely pass 1e-12: the BUILD.md tolerance then measures the CPU's summation, not the GPU. Worth knowing before stage 9.
+- CPU per outer at 128^3 is 22.1 ms here versus 51 ms in stage 4 (four tasks sharing the node then). Stage 4's CPU timings were contended, as noted; these are the cleaner CPU numbers.
+- The julia cross-GPU bit check (prediction 3, second half) did not run: QOSMaxGRESPerUser allows one GPU per user at a time, and julia was then reserved for another job. Cancelled (28225); parked in BACKLOG.
