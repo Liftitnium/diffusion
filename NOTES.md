@@ -382,3 +382,19 @@ Against the predictions:
 3. Sweeps identical on any rank count: consistent with the data (flux differences at the 1e-15 level, same outer counts); a single exchange per sweep would have shown 1e-6 or more.
 4. nz = 7 exits 2 at once: right.
 5. Halo under 10% at 64^3 on 4 ranks: not measured as planned, and the measurement I did get is alarming. The 32^3 timing run on 4 ranks took 5.1 s (serial: about 0.06 s), with halo 87.6% and reduce 12.1%. That is about 2 ms per halo exchange and about 1.3 ms per Allgather, far above a normal network latency (tens of microseconds). I do not know where the 4 ranks ran (2 per node or 4 on one) or which transport OpenMPI chose. Not a stage 7 gate item, but it decides stage 9; to investigate before any scaling run: a ping-pong between two ranks on one node and on two nodes, and the OpenMPI transport (ompi_info, OMPI_MCA_pml/btl settings, UCX).
+
+## 2026-11-10 · Stage 8 design and predictions (before any MPI+GPU run)
+
+Owner: stage 7 tagged.
+
+Constraints found earlier: CUDA exists only inside the course container, which has no MPI; the QOS allows one GPU per user, so 2 ranks must share one GPU (BUILD.md: correctness only, timings labelled, never in a scaling plot).
+
+Design:
+- Build (make MPI=1 GPU=1): nvcc compiles gpu.cu inside the container as before; the host mpicc (EESSI GCC 12.3) compiles the C code and links gpu.o with the static CUDA runtime, copied out of the container into the build directory (libcudart_static.a). The binary runs natively under srun and needs only the GPU driver (libcuda.so.1). EESSI binaries do not search the host's /usr/lib, so the job symlinks just the driver libraries into build/driver and puts that directory on LD_LIBRARY_PATH. Unverified until it runs; possible failure points: a C++ runtime symbol in gpu.o (compiled by the container's g++ 13.3) missing from GCC 12.3's libstdc++ at link time, and the driver library not being found or not loading under the EESSI loader.
+- Code: gpu.cu now uses the slab offset k0 for the colour, applies the z ghost faces only at the ends of the global mesh, and after each ghost kernel (more than one rank only) copies the bottom/top interior planes to pinned host buffers, calls exchange_planes in comm.c (the same MPI_Sendrecv pair as the CPU halo, so gpu.cu never includes mpi.h), and copies the received planes into the ghost planes. Phases: ghost kernel and MPI call -> halo, plane copies -> d2h / h2d. GPU block partials are summed on the host, then sum_over_ranks adds the rank partials in rank order. One rank skips all of it, so single-GPU results are unchanged.
+- Tests (tests/test_gpu_mpi.c, srun -n 1 and -n 2): P-rank GPU vs 1-rank GPU and vs CPU on rank 0: k 1e-12, flux 1e-10, same outer counts (1-group 64^3 after 50 outers; 2-group 17x19x23 converged); two P-rank runs bit for bit.
+
+Predictions:
+1. One rank: k and flux bit-identical to the single-GPU solve of stage 5 (all new code is skipped).
+2. Two ranks: k vs single GPU about 1e-15 to 1e-14 (one extra split of the block sums at the slab boundary), vs CPU about 4e-14 at 64^3 (the CPU's serial sum, as before); flux about 1e-14; same outer counts; two runs bit-identical.
+3. Phase split on the shared GPU at 64^3 with 2 ranks: each half-sweep now adds two small D2H copies, two MPI messages and two H2D copies, each costing roughly 10 microseconds or more, against a sweep of about 10-20 microseconds at that size. Guess: d2h + h2d + MPI together take more than half of the time at 64^3 and still a large share at 128^3, which is the stage's main finding: on these meshes the staged halo, not the GPU, sets the speed. The stage 7 latency problem (about 2 ms per exchange) may make it far worse if it is present within one node too.
