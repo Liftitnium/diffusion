@@ -11,6 +11,14 @@
  * planes. Whole padded planes, so one contiguous message each way. */
 void halo_exchange(const Grid *gp, store_t *phi, int g);
 
+/* The same exchange from four plane buffers of stride_k values each: send_lo
+ * goes to the rank below and recv_lo comes from it, send_hi / recv_hi likewise
+ * with the rank above. A missing neighbour leaves its receive buffer untouched.
+ * The GPU solver calls this with pinned host copies of its planes, so the CUDA
+ * code never includes mpi.h. */
+void exchange_planes(const Grid *gp, const store_t *send_lo, const store_t *send_hi,
+                     store_t *recv_lo, store_t *recv_hi);
+
 /* Replace vals[0..n-1] (this rank's partial sums) by the global sums, added in
  * rank order on every rank: the same bits on every rank and from run to run. */
 void sum_over_ranks(const Grid *gp, accum_t *vals, int n);

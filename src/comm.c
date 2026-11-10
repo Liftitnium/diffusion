@@ -8,26 +8,32 @@
 #define MPI_ACCUM (sizeof(accum_t) == sizeof(double) ? MPI_DOUBLE : MPI_FLOAT)
 #endif
 
-void halo_exchange(const Grid *gp, store_t *phi, int g)
+void exchange_planes(const Grid *gp, const store_t *send_lo, const store_t *send_hi,
+                     store_t *recv_lo, store_t *recv_hi)
 {
 #ifdef USE_MPI
     if (gp->nranks == 1) return;
     const int down = gp->rank > 0 ? gp->rank - 1 : MPI_PROC_NULL;
     const int up   = gp->rank < gp->nranks - 1 ? gp->rank + 1 : MPI_PROC_NULL;
     const int n    = (int)gp->stride_k;   /* one padded plane */
-    store_t *ph    = phi + (size_t)g * gp->ngrid;
-    store_t *bottom_ghost = ph,               *bottom = ph + gp->stride_k;
-    store_t *top = ph + (size_t)gp->nz * gp->stride_k;
-    store_t *top_ghost    = ph + (size_t)(gp->nz + 1) * gp->stride_k;
     /* Sendrecv pairs every send with a receive, so no rank blocks in a send
      * that nobody receives; MPI_PROC_NULL turns the ends into no-ops. */
-    MPI_Sendrecv(top,    n, MPI_STORE, up,   0, bottom_ghost, n, MPI_STORE, down, 0,
+    MPI_Sendrecv(send_hi, n, MPI_STORE, up,   0, recv_lo, n, MPI_STORE, down, 0,
                  MPI_COMM_WORLD, MPI_STATUS_IGNORE);
-    MPI_Sendrecv(bottom, n, MPI_STORE, down, 1, top_ghost,    n, MPI_STORE, up,   1,
+    MPI_Sendrecv(send_lo, n, MPI_STORE, down, 1, recv_hi, n, MPI_STORE, up,   1,
                  MPI_COMM_WORLD, MPI_STATUS_IGNORE);
 #else
-    (void)gp; (void)phi; (void)g;
+    (void)gp; (void)send_lo; (void)send_hi; (void)recv_lo; (void)recv_hi;
 #endif
+}
+
+void halo_exchange(const Grid *gp, store_t *phi, int g)
+{
+    if (gp->nranks == 1) return;
+    store_t *ph = phi + (size_t)g * gp->ngrid;
+    /* My bottom and top interior planes go out; the ghost planes come in. */
+    exchange_planes(gp, ph + gp->stride_k, ph + (size_t)gp->nz * gp->stride_k,
+                    ph, ph + (size_t)(gp->nz + 1) * gp->stride_k);
 }
 
 void sum_over_ranks(const Grid *gp, accum_t *vals, int n)

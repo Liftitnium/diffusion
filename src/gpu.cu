@@ -16,6 +16,7 @@
 #include <vector>
 #include <cuda_runtime.h>
 extern "C" {
+#include "comm.h"
 #include "gpu.h"
 }
 
@@ -39,9 +40,10 @@ extern "C" {
 /* ---------------------------------------------------------------- kernels */
 
 /* Zero-flux ghosts of one group, as grid_zero_flux_ghosts: ghost = -neighbour
- * on the six faces, edges and corners untouched. blockIdx.z picks the face pair
- * (0: x faces over (j,k), 1: y faces over (i,k), 2: z faces over (i,j)). */
-__global__ void ghost_kernel(Grid G, store_t *ph)
+ * on the physical faces, edges and corners untouched. blockIdx.z picks the face
+ * pair (0: x faces over (j,k), 1: y faces over (i,k), 2: z faces over (i,j));
+ * the z faces are physical only at the ends of the global mesh (lo, hi). */
+__global__ void ghost_kernel(Grid G, store_t *ph, int lo, int hi)
 {
     const int a = blockIdx.x * blockDim.x + threadIdx.x + 1;
     const int b = blockIdx.y * blockDim.y + threadIdx.y + 1;
@@ -56,8 +58,8 @@ __global__ void ghost_kernel(Grid G, store_t *ph)
         ph[IDX(&G, 0, a, ny + 1, b)] = -ph[IDX(&G, 0, a, ny, b)];
     } else {                                  /* a = i, b = j */
         if (a > nx || b > ny) return;
-        ph[IDX(&G, 0, a, b, 0)]      = -ph[IDX(&G, 0, a, b, 1)];
-        ph[IDX(&G, 0, a, b, nz + 1)] = -ph[IDX(&G, 0, a, b, nz)];
+        if (lo) ph[IDX(&G, 0, a, b, 0)]      = -ph[IDX(&G, 0, a, b, 1)];
+        if (hi) ph[IDX(&G, 0, a, b, nz + 1)] = -ph[IDX(&G, 0, a, b, nz)];
     }
 }
 
@@ -77,7 +79,8 @@ __global__ void rb_sweep_kernel(Grid G, int g, ScatIn sc, real cx, real cy, real
     const int j = blockIdx.y * blockDim.y + threadIdx.y + 1;
     const int k = blockIdx.z + 1;
     if (j > G.ny) return;
-    const int i = 1 + ((1 + j + k + color) & 1) + 2 * (blockIdx.x * blockDim.x + threadIdx.x);
+    /* The colour uses the global plane index, as on the CPU. */
+    const int i = 1 + ((1 + j + G.k0 + k + color) & 1) + 2 * (blockIdx.x * blockDim.x + threadIdx.x);
     if (i > G.nx) return;
 
     const size_t sj = G.stride_j, sk = G.stride_k;
@@ -235,14 +238,39 @@ static accum_t sum_partials(const accum_t *p)
     return s;
 }
 
-/* Launch the ghost refresh of group g. */
-static void ghosts(const Grid &G, store_t *d_phi, int g)
+/* Pinned host copies of one group's four boundary planes, for the MPI halo. */
+struct HaloBufs {
+    store_t *send_lo = nullptr, *send_hi = nullptr, *recv_lo = nullptr, *recv_hi = nullptr;
+};
+
+/* Ghost refresh of group g: the physical faces on the device, then, with more
+ * than one rank, the staged exchange of the z planes: device to pinned host,
+ * MPI (comm.c), host to device. Each piece is charged to its own phase: the
+ * kernel and the MPI call to halo, the copies to d2h and h2d. */
+static void ghosts(const Grid &G, store_t *d_phi, int g, const HaloBufs &hb,
+                   EventChain &ch, PhaseTimes &t)
 {
     const int a = G.nx > G.ny ? G.nx : G.ny;
     const int b = G.nz > G.ny ? G.nz : G.ny;
+    const int lo = G.k0 == 0, hi = G.k0 + G.nz == G.nz_global;
+    store_t *ph = d_phi + (size_t)g * G.ngrid;
     dim3 block(32, 8, 1), grid((a + 31) / 32, (b + 7) / 8, 3);
-    ghost_kernel<<<grid, block>>>(G, d_phi + (size_t)g * G.ngrid);
+    ghost_kernel<<<grid, block>>>(G, ph, lo, hi);
     CUDA_CHECK(cudaGetLastError());
+    ch.mark(&t.halo);
+    if (G.nranks == 1) return;
+
+    const size_t pb = G.stride_k * sizeof(store_t);   /* one padded plane */
+    if (!lo) CUDA_CHECK(cudaMemcpy(hb.send_lo, ph + G.stride_k, pb, cudaMemcpyDeviceToHost));
+    if (!hi) CUDA_CHECK(cudaMemcpy(hb.send_hi, ph + (size_t)G.nz * G.stride_k, pb,
+                                   cudaMemcpyDeviceToHost));
+    ch.mark(&t.d2h);
+    exchange_planes(&G, hb.send_lo, hb.send_hi, hb.recv_lo, hb.recv_hi);
+    ch.mark(&t.halo);   /* the GPU idles during MPI, so this interval is the MPI time */
+    if (!lo) CUDA_CHECK(cudaMemcpy(ph, hb.recv_lo, pb, cudaMemcpyHostToDevice));
+    if (!hi) CUDA_CHECK(cudaMemcpy(ph + (size_t)(G.nz + 1) * G.stride_k, hb.recv_hi, pb,
+                                   cudaMemcpyHostToDevice));
+    ch.mark(&t.h2d);
 }
 
 /* Both passes of update_source on the device; returns the raw source total and
@@ -256,7 +284,8 @@ static accum_t update_source_gpu(const Grid &G, const FisIn &f, store_t *d_phi, 
     ch.mark(&t.reduce);
     CUDA_CHECK(cudaMemcpy(h_part, d_part, RED_BLOCKS * sizeof(accum_t), cudaMemcpyDeviceToHost));
     ch.mark(&t.d2h);
-    const accum_t total = sum_partials(h_part);
+    accum_t total = sum_partials(h_part);
+    sum_over_ranks(&G, &total, 1);   /* rank order on every rank; no-op on one rank */
 
     const real scale = (real)(1 / total);
     normalize_kernel<<<RED_BLOCKS, RED_THREADS>>>(G, f, scale, d_phi, d_fsrc,
@@ -266,8 +295,10 @@ static accum_t update_source_gpu(const Grid &G, const FisIn &f, store_t *d_phi, 
     CUDA_CHECK(cudaMemcpy(h_part, d_part, 2 * RED_BLOCKS * sizeof(accum_t),
                           cudaMemcpyDeviceToHost));
     ch.mark(&t.d2h);
-    *diff2 = sum_partials(h_part);
-    *norm2 = sum_partials(h_part + RED_BLOCKS);
+    accum_t sums[2] = { sum_partials(h_part), sum_partials(h_part + RED_BLOCKS) };
+    sum_over_ranks(&G, sums, 2);
+    *diff2 = sums[0];
+    *norm2 = sums[1];
     return total;
 }
 
@@ -282,6 +313,14 @@ extern "C" int power_iteration_gpu(const Grid *gp, const Problem *pb, const Solv
     CUDA_CHECK(cudaMalloc(&d_fsrc, G.ngrid * sizeof(store_t)));
     CUDA_CHECK(cudaMalloc(&d_part, 2 * RED_BLOCKS * sizeof(accum_t)));
     CUDA_CHECK(cudaMallocHost(&h_part, 2 * RED_BLOCKS * sizeof(accum_t)));   /* pinned */
+    HaloBufs hb;
+    if (G.nranks > 1) {
+        const size_t pb = G.stride_k * sizeof(store_t);
+        CUDA_CHECK(cudaMallocHost(&hb.send_lo, pb));
+        CUDA_CHECK(cudaMallocHost(&hb.send_hi, pb));
+        CUDA_CHECK(cudaMallocHost(&hb.recv_lo, pb));
+        CUDA_CHECK(cudaMallocHost(&hb.recv_hi, pb));
+    }
 
     FisIn f;
     f.ng = pb->ng;
@@ -331,8 +370,7 @@ extern "C" int power_iteration_gpu(const Grid *gp, const Problem *pb, const Solv
                 sc.s[from] = from < g ? pb->sig_s[from][g] : R(0.0);
             for (int s = 0; s < opt->inner_sweeps; ++s) {
                 for (int color = 0; color < 2; ++color) {
-                    ghosts(G, d_phi, g);
-                    ch.mark(&t.halo);
+                    ghosts(G, d_phi, g, hb, ch, t);
                     rb_sweep_kernel<<<sw_grid, sw_block>>>(G, g, sc, cx, cy, cz, inv_diag,
                                                            chi_k, opt->omega, d_phi, d_fsrc, color);
                     CUDA_CHECK(cudaGetLastError());
@@ -354,10 +392,8 @@ extern "C" int power_iteration_gpu(const Grid *gp, const Problem *pb, const Solv
             break;
         }
     }
-    for (int g = 0; g < pb->ng; ++g) {
-        ghosts(G, d_phi, g);
-        ch.mark(&t.halo);
-    }
+    for (int g = 0; g < pb->ng; ++g)
+        ghosts(G, d_phi, g, hb, ch, t);
     CUDA_CHECK(cudaMemcpy(phi, d_phi, bytes, cudaMemcpyDeviceToHost));
     ch.mark(&t.d2h);
     CUDA_CHECK(cudaDeviceSynchronize());
@@ -372,6 +408,12 @@ extern "C" int power_iteration_gpu(const Grid *gp, const Problem *pb, const Solv
     res->stalled_stop = converged && dk == 0;
     res->last_dk      = dk;
     res->last_dsrc2   = dsrc2;
+    if (G.nranks > 1) {
+        CUDA_CHECK(cudaFreeHost(hb.send_lo));
+        CUDA_CHECK(cudaFreeHost(hb.send_hi));
+        CUDA_CHECK(cudaFreeHost(hb.recv_lo));
+        CUDA_CHECK(cudaFreeHost(hb.recv_hi));
+    }
     CUDA_CHECK(cudaFreeHost(h_part));
     CUDA_CHECK(cudaFree(d_part));
     CUDA_CHECK(cudaFree(d_fsrc));
@@ -400,7 +442,7 @@ extern "C" int gpu_init(char *name, size_t len)
     sc.s[0] = R(0.0);
     accum_t *d;
     CUDA_CHECK(cudaMalloc(&d, 2 * RED_BLOCKS * sizeof(accum_t)));
-    ghost_kernel<<<dim3(1, 1, 3), dim3(32, 8, 1)>>>(z, NULL);
+    ghost_kernel<<<dim3(1, 1, 3), dim3(32, 8, 1)>>>(z, NULL, 1, 1);
     rb_sweep_kernel<<<1, 32>>>(z, 0, sc, R(0.0), R(0.0), R(0.0), R(0.0), R(0.0), R(1.0),
                                NULL, NULL, 0);
     fission_total_kernel<<<RED_BLOCKS, RED_THREADS>>>(z, f, NULL, d);

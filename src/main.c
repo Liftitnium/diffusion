@@ -153,10 +153,6 @@ int main(int argc, char **argv)
         fprintf(stderr, "only --case box exists so far\n");
         return finish(2);
     }
-    if (mpi_ranks > 1 && on_gpu) {
-        if (rank == 0) fprintf(stderr, "GPU runs use one rank until stage 8\n");
-        return finish(2);
-    }
     /* A row must be traceable to committed code; --allow-dirty is for make test only. */
     if (out && GIT_DIRTY && !allow_dirty) {
         fprintf(stderr, "refusing to write %s: built from a dirty tree (%s); commit first\n",
