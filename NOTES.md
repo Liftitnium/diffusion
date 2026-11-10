@@ -319,3 +319,33 @@ Predictions:
 5. FP32 gains more from threads than FP64 at 256^3 (bandwidth-bound once saturated), so the FP64/FP32 time ratio grows from about 1.3x on 1 thread (stage 5: 22.1 vs 17.0 ms per outer at 128^3) toward 2x at 32 threads.
 
 Mac results (OMP build at 0c202b5 + dac706b, Apple clang 21 + libomp, 8 threads = 4 performance + 4 efficiency cores): make OMP=1 test all PASS. Oracle regression at 1 thread bit-identical=yes on all 3 cases (prediction 1 right); serial build still gives 0.93408960976482414 at 64^3 (prediction 2 right). 2/3/4/8 threads vs 1: 1-group 64^3 after 50 outers k 3.0e-14 to 4.7e-14, flux up to 2.2e-14; 2-group 17x19x23 converged k 1.0e-15 to 3.4e-15, same 149 outers; never bit-identical; two 8-thread runs bit-identical. Prediction 3 right except the 64^3 k difference, about 4x above my 1e-14 upper guess, the same size and likely the same cause as the GPU in stage 5 (one long serial sum over 262,144 cells against a split sum). Local speed (not the gate, mixed core types): 128^3 2 threads 1.97x, 4 threads 2.9x, 8 threads 3.3x; the ghost-refresh share grows with threads (3% to 12% at 128^3, 4% to 34% at 64^3), since each refresh is three small parallel regions. The SciPy check ran on the Mac for the first time: python3 now resolves to the Xcode Python with scipy 1.13.1 (not installed by me; PATH order differs from earlier sessions). make OMP=1 test: 34 s wall.
+
+## 2026-11-10 · Stage 6 cluster results (haskell)
+
+Job 28228 (0b2fcc4): build and all tests PASS, but every timing run exited 2: the CSV writer refused a dirty tree. Cause was my cleanup command after stage 5: it deleted results/stage5.csv even though that file was already tracked (the owner had pulled it), so `git status` showed ` D results/stage5.csv`. The dirty-tree guard did its job. Restored with git checkout; future cleanup commands only remove untracked files.
+
+Job 28229 (0b2fcc4, clean), COMPLETED in 9:30. 72 rows in results/stage6.csv, none stalled; the 256^3 rows have hit_cap=1 by design (exactly 100 outers, timing only). Allocation: 64 CPUs = 32 physical cores (both SMT threads of each), OMP_PROC_BIND=close, OMP_PLACES=cores; the node has 2 sockets / 2 NUMA nodes. The 4-thread affinity printout bound threads to cores 0, 1, 6, 7: Slurm's CPU set for the job is not a contiguous block of cores.
+
+Tests in the job (GCC 12.3 -fopenmp): make OMP=1 test PASS in FP64 and FP32; oracle regression at 1 thread bit-identical=yes on all 3 cases; thread consistency (2, 3, 4, 8 vs 1) PASS; two 8-thread runs bit-identical.
+
+Speedup over 1 thread (median of 3, time per outer; repeat spread under 2% except 4.1% once):
+- FP64 128^3 converged (22.8 ms on 1 thread): 1.90, 3.72, 7.21, 9.84, 12.45x on 2, 4, 8, 16, 32 threads. Same 935 outers at every count; k vs 1 thread 2.3e-13 to 2.9e-13.
+- FP32 128^3 converged (17.6 ms): 1.79, 3.50, 6.00, 8.28, 10.34x. Same 932 outers; k vs 1 thread 3.3e-14 to 5.0e-14.
+- FP64 256^3, 100 outers (204.5 ms): 1.49, 1.55, 2.65, 2.74, 7.05x.
+- FP32 256^3, 100 outers (157.0 ms): 1.76, 2.37, 6.02, 7.63, 19.23x.
+Ghost-refresh share at 128^3 grows from 3% (1 thread) to 20% (32 threads); at 256^3 it stays at 2-7%.
+Plot: figures/stage6_speedup.svg.
+
+**Stage 6 check: PASS.** k agrees across 1, 2, 4, 8 threads within the iteration tolerance (and across 16 and 32 at 128^3: at most 2.9e-13), flux within 1e-10 (test_omp), same outer counts, and run-to-run equality at a fixed thread count.
+
+Against the predictions:
+1. One thread bit-identical to the serial code: right (Mac and cluster).
+2. Serial build unchanged: right.
+3. k differences 1e-16 to 1e-14: too small again. 2.9e-13 at 128^3 FP64 converged, the size of the serial sum's own rounding error over 2.1 million cells (about sqrt(n) x u = 1.6e-13), as for the GPU in stage 5. I made the same underestimate twice; the lesson is that a long serial sum is the least accurate party in these comparisons.
+4. 128^3: right up to 8 threads (7.2x against my 6x), wrong beyond: 12.5x at 32, not above 20x. 256^3: wrong in shape, not a smooth flattening but plateaus (2 to 4 threads: 1.49 to 1.55x; 8 to 16: 2.65 to 2.74x) and jumps (16 to 32: 2.74 to 7.05x).
+5. FP64/FP32 time ratio at 256^3 grows with threads: right in direction, much larger than guessed: 1.30 on 1 thread, 3.55 on 32 (29.0 vs 8.2 ms), beyond the 2x that halving the bytes allows. At 128^3 it shrinks instead, 1.30 to 1.08.
+
+Hypotheses for the shapes (not tested):
+- The plateaus and jumps at 256^3 follow how many of the CPU's chiplets (CCDs, 8 cores each, each with its own L3 and its own link to memory) the job's scattered core set touches: adding threads inside an already-saturated CCD gains nothing, adding a new CCD adds bandwidth. The 4-thread binding to cores 0, 1, 6, 7 shows the set is scattered. To test: print the CPU set and the per-thread binding for every thread count, map cores to CCDs, and plot speedup against CCDs used.
+- FP32 at 256^3 on 32 threads beats 2x over FP64 because its working set (phi + fsrc, about 141 MB) comes close to fitting in the L3 of the CCDs in use, while FP64's (282 MB) does not.
+- 128^3 stops scaling past 8 threads because each ghost refresh is three tiny parallel regions (fork/join cost grows with threads while the work shrinks) and the reductions are two more regions per outer: halo goes from 3% to 20%.
