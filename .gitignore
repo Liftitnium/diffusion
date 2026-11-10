@@ -4,3 +4,4 @@ slurm/logs/*
 !slurm/logs/.gitkeep
 *.o
 *.dSYM/
+.DS_Store
