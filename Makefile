@@ -9,7 +9,13 @@ ACC  ?= double
 MPI  ?= 0
 GPU  ?= 0
 
-CC_SERIAL = gcc
+# GPU=1: the CUDA toolkit on this cluster exists only inside the course
+# Apptainer container (module hpc-course-cuda, wrapper cuda-exec, GPU nodes
+# only). make itself runs outside, so git still stamps the build; every compile,
+# link and run of a GPU build goes through cuda-exec and uses the container's
+# gcc 13.3 and nvcc 12.8 (the CPU builds keep the EESSI GCC 12.3).
+CUDA_RUN  = $(if $(filter 1,$(GPU)),cuda-exec )
+CC_SERIAL = $(CUDA_RUN)gcc
 CC_MPI    = mpicc
 CC        = $(if $(filter 1,$(MPI)),$(CC_MPI),$(CC_SERIAL))
 
@@ -32,14 +38,14 @@ endif
 # CUDA (GPU=1). sm_89: RTX 6000 Ada on haskell; sm_120: RTX PRO 6000 Blackwell
 # on julia. --fmad=false matches -ffp-contract=off on the CPU, so a GPU sweep
 # rounds like the CPU sweep. Never --use_fast_math. nvcc gets the same precision
-# -D flags as the C code; the runtime library is linked with rpath so the binary
-# runs without LD_LIBRARY_PATH.
-NVCC      = nvcc
+# -D flags as the C code; the runtime library is linked with rpath to its path
+# inside the container, so the binaries run with cuda-exec and nothing else.
+NVCC      = $(CUDA_RUN)nvcc
 CUDA_ARCH = -gencode arch=compute_89,code=sm_89 -gencode arch=compute_120,code=sm_120
 NVFLAGS   = -std=c++17 -O2 --fmad=false $(CUDA_ARCH) -I$(BUILD) \
             $(filter -DUSE_FP32 -DACC_IS_REAL,$(CFLAGS)) \
             -Xcompiler -O2,-ffp-contract=off,-Wall,-Wextra
-CUDA_HOME = $(patsubst %/bin/nvcc,%,$(shell which $(NVCC) 2>/dev/null))
+CUDA_HOME = /usr/local/cuda
 GPU_LIBS  = -L$(CUDA_HOME)/lib64 -Wl,-rpath,$(CUDA_HOME)/lib64 -lcudart -lstdc++
 
 BUILD    = build/$(PREC)$(if $(filter real,$(ACC)),-accreal,)$(if $(filter 1,$(MPI)),-mpi,)$(if $(filter 1,$(GPU)),-gpu,)
@@ -113,12 +119,13 @@ env/build_info.txt: $(HELLO) $(DIFF) $(TEST_BOX) $(if $(filter 1,$(GPU)),$(TEST_
 
 # GPU=1: the GPU checks only (the CPU suite is make test without GPU=1). Run it
 # inside a GPU job: the solver, the timing CSV with --device gpu, and test_gpu.
+# Python runs outside the container (it has none).
 test-gpu: all
 	@rm -f $(BUILD)/test_timing.csv
-	@$(DIFF) --device gpu --n 32 --repeat 2 $(TIMING_TOL) --allow-dirty 1 \
+	@$(CUDA_RUN)$(DIFF) --device gpu --n 32 --repeat 2 $(TIMING_TOL) --allow-dirty 1 \
 	         --out $(BUILD)/test_timing.csv > /dev/null
 	@python3 tests/check_timing_csv.py $(BUILD)/test_timing.csv
-	@$(TEST_GPU)
+	@$(CUDA_RUN)$(TEST_GPU)
 
 # The timing run checks CSV rows, not k. FP32 cannot resolve 1e-12 (it would run
 # to the iteration cap), so it uses the spec default stopping rule.
