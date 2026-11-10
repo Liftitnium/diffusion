@@ -392,7 +392,7 @@ extern "C" int gpu_init(char *name, size_t len)
         if (*q == ',') *q = ' ';
     /* Pay the one-time costs (context, lazy kernel loading) before any timing:
      * launch every kernel once on an empty range. */
-    Grid z = { 0, 0, 0, 1, R(1.0), R(1.0), R(1.0), 2, 4, 8 };
+    Grid z = { 0, 0, 0, 1, R(1.0), R(1.0), R(1.0), 2, 4, 8, 0, 0, 0, 1 };
     FisIn f;
     f.ng = 1;
     f.nf[0] = R(0.0);

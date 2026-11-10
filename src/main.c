@@ -61,10 +61,11 @@ static int finish(int code)
 
 int main(int argc, char **argv)
 {
-    int mpi_ranks = 1;
+    int mpi_ranks = 1, rank = 0;
 #ifdef USE_MPI
     MPI_Init(&argc, &argv);
     MPI_Comm_size(MPI_COMM_WORLD, &mpi_ranks);
+    MPI_Comm_rank(MPI_COMM_WORLD, &rank);
 #endif
     int nx = 32, ny = 32, nz = 32, repeat = 1, allow_dirty = 0;
     real lx = R(100.0), ly = R(100.0), lz = R(100.0);
@@ -152,9 +153,8 @@ int main(int argc, char **argv)
         fprintf(stderr, "only --case box exists so far\n");
         return finish(2);
     }
-    if (mpi_ranks > 1) {
-        /* Every rank would solve the whole box; the decomposition is stage 7. */
-        fprintf(stderr, "this build is serial: run with 1 rank (MPI slabs arrive in stage 7)\n");
+    if (mpi_ranks > 1 && on_gpu) {
+        if (rank == 0) fprintf(stderr, "GPU runs use one rank until stage 8\n");
         return finish(2);
     }
     /* A row must be traceable to committed code; --allow-dirty is for make test only. */
@@ -166,6 +166,14 @@ int main(int argc, char **argv)
 
     Grid g;
     grid_init(&g, nx, ny, nz, pb.ng, lx, ly, lz);
+    /* 1D slabs along k. Every rank reaches the same verdict, so a bad rank count
+     * stops all of them with a message instead of leaving some waiting. */
+    if (grid_split_k(&g, rank, mpi_ranks)) {
+        if (rank == 0)
+            fprintf(stderr, "cannot split nz = %d planes over %d ranks: every rank needs at "
+                            "least one plane (use at most %d ranks)\n", nz, mpi_ranks, nz);
+        return finish(2);
+    }
     int status = 0;
     for (int rep = 1; rep <= repeat; ++rep) {
         store_t *phi = grid_alloc(&g);
@@ -180,11 +188,16 @@ int main(int argc, char **argv)
         int fail = !phi || power_iteration(&g, &pb, &opt, phi, &res);
 #endif
         if (fail) {
-            fprintf(stderr, "out of memory for %d x %d x %d\n", nx, ny, nz);
+            fprintf(stderr, "rank %d: out of memory for %d x %d x %d\n", rank, nx, ny, nz);
+#ifdef USE_MPI
+            MPI_Abort(MPI_COMM_WORLD, 1);   /* the other ranks would wait for this one */
+#endif
             free(phi);
             return finish(1);
         }
         free(phi);
+        if (res.hit_cap) status = 3;   /* the same on every rank */
+        if (rank != 0) continue;       /* one report and one CSV row per run */
 
         /* 17 significant digits recover every bit of an FP64 k. Printing
          * converts to double explicitly; the cast does not change a float value. */
@@ -193,10 +206,8 @@ int main(int argc, char **argv)
                rep, (double)res.k, res.outer_iters, res.total_sweeps, res.hit_cap, res.stalled_stop,
                (double)res.last_dk, sqrt((double)res.last_dsrc2),
                res.t.total, res.t.sweep, res.t.halo, res.t.reduce);
-        if (res.hit_cap) {
+        if (res.hit_cap)
             fprintf(stderr, "WARNING: iteration cap of %d outer iterations hit\n", opt.max_outer);
-            status = 3;
-        }
         if (res.stalled_stop)   /* flagged, not failed: owner decision, stage 4 */
             fprintf(stderr, "WARNING: stopped with dk exactly 0; k met its criterion by "
                             "stagnation, not necessarily convergence\n");
@@ -222,7 +233,11 @@ int main(int argc, char **argv)
              * g faster groups for scattering; neighbours are assumed cached. */
             size_t arrays = (size_t)(3 * ng + ng * (ng - 1) / 2);
             r.bytes_per_sweep = arrays * sizeof(store_t) * (size_t)nx * (size_t)ny * (size_t)nz;
-            r.halo_bytes = 0;
+            /* MPI traffic per full sweep, all ranks: each group exchanges before
+             * both half-sweeps, two planes across each of the P - 1 slab
+             * boundaries (one each way). */
+            r.halo_bytes = (size_t)ng * 2 * 2 * (size_t)(mpi_ranks - 1)
+                         * g.stride_k * sizeof(store_t);
             r.repeat_idx = rep;
             r.hit_cap = res.hit_cap;
             r.stalled_stop = res.stalled_stop;

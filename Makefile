@@ -62,7 +62,7 @@ GPU_LIBS  = -L$(CUDA_HOME)/lib64 -Wl,-rpath,$(CUDA_HOME)/lib64 -lcudart -lstdc++
 
 BUILD    = build/$(PREC)$(if $(filter real,$(ACC)),-accreal,)$(if $(filter 1,$(MPI)),-mpi,)$(if $(filter 1,$(OMP)),-omp,)$(if $(filter 1,$(GPU)),-gpu,)
 HEADERS  = $(wildcard src/*.h)
-CORE     = src/grid.c src/problem.c src/solver.c src/timers.c
+CORE     = src/grid.c src/problem.c src/solver.c src/timers.c src/comm.c
 BUILD_ID = $(BUILD)/build_id.h
 HELLO    = $(BUILD)/hello
 DIFF     = $(BUILD)/diff
@@ -70,6 +70,7 @@ TEST_BOX = $(BUILD)/test_box
 GPU_OBJ  = $(BUILD)/gpu.o
 TEST_GPU = $(BUILD)/test_gpu
 TEST_OMP = $(BUILD)/test_omp
+TEST_MPI = $(BUILD)/test_mpi
 # The GPU object and libraries, or nothing, without changing CPU compile lines.
 WITH_GPU = $(if $(filter 1,$(GPU)), $(GPU_OBJ))
 GPU_LINK = $(if $(filter 1,$(GPU)), $(GPU_LIBS))
@@ -78,12 +79,13 @@ GPU_LINK = $(if $(filter 1,$(GPU)), $(GPU_LIBS))
 CMD_HELLO    = $(CC) $(CFLAGS) src/hello.c -o $(HELLO)
 CMD_DIFF     = $(CC) $(CFLAGS) src/main.c $(CORE)$(WITH_GPU) -o $(DIFF) $(LDLIBS)$(GPU_LINK)
 CMD_TEST_OMP = $(CC_SERIAL) $(filter-out -DUSE_MPI,$(CFLAGS)) tests/test_omp.c $(CORE) -o $(TEST_OMP) $(LDLIBS)
+CMD_TEST_MPI = $(CC) $(CFLAGS) tests/test_mpi.c $(CORE) -o $(TEST_MPI) $(LDLIBS)
 CMD_GPU_OBJ  = $(NVCC) $(NVFLAGS) -c src/gpu.cu -o $(GPU_OBJ)
 CMD_TEST_GPU = $(CC_SERIAL) $(filter-out -DUSE_MPI,$(CFLAGS)) tests/test_gpu.c $(CORE) $(GPU_OBJ) -o $(TEST_GPU) $(LDLIBS) $(GPU_LIBS)
 # test_box never calls MPI_Init, so it is always a serial build (no MPI_Wtime).
 CMD_TEST_BOX = $(CC_SERIAL) $(filter-out -DUSE_MPI,$(CFLAGS)) tests/test_box.c $(CORE) -o $(TEST_BOX) $(LDLIBS)
 
-all: $(HELLO) $(DIFF) $(TEST_BOX) $(if $(filter 1,$(GPU)),$(TEST_GPU)) $(if $(filter 1,$(OMP)),$(TEST_OMP)) env/build_info.txt
+all: $(HELLO) $(DIFF) $(TEST_BOX) $(if $(filter 1,$(GPU)),$(TEST_GPU)) $(if $(filter 1,$(OMP)),$(TEST_OMP)) $(if $(filter 1,$(MPI)),$(TEST_MPI)) env/build_info.txt
 
 $(BUILD):
 	mkdir -p $(BUILD)
@@ -96,6 +98,9 @@ $(DIFF): src/main.c $(CORE) $(HEADERS) $(BUILD_ID)$(WITH_GPU) | $(BUILD)
 
 $(GPU_OBJ): src/gpu.cu $(HEADERS) | $(BUILD)
 	$(CMD_GPU_OBJ)
+
+$(TEST_MPI): tests/test_mpi.c $(CORE) $(HEADERS) | $(BUILD)
+	$(CMD_TEST_MPI)
 
 $(TEST_OMP): tests/test_omp.c $(CORE) $(HEADERS) | $(BUILD)
 	$(CMD_TEST_OMP)
@@ -121,7 +126,7 @@ $(TEST_BOX): tests/test_box.c $(CORE) $(HEADERS) | $(BUILD)
 
 # Recorded on every build so a result can be traced to its exact compiler lines.
 .PHONY: env/build_info.txt
-env/build_info.txt: $(HELLO) $(DIFF) $(TEST_BOX) $(if $(filter 1,$(GPU)),$(TEST_GPU)) $(if $(filter 1,$(OMP)),$(TEST_OMP))
+env/build_info.txt: $(HELLO) $(DIFF) $(TEST_BOX) $(if $(filter 1,$(GPU)),$(TEST_GPU)) $(if $(filter 1,$(OMP)),$(TEST_OMP)) $(if $(filter 1,$(MPI)),$(TEST_MPI))
 	@mkdir -p env
 	@{ echo "date_utc: $$(date -u +%Y-%m-%dT%H:%M:%SZ)"; \
 	   echo "git_commit: $$(git rev-parse --short HEAD)$$(git diff --quiet HEAD || echo '-dirty')"; \
@@ -132,6 +137,7 @@ env/build_info.txt: $(HELLO) $(DIFF) $(TEST_BOX) $(if $(filter 1,$(GPU)),$(TEST_
 	   echo "  $(CMD_HELLO)"; echo "  $(CMD_DIFF)"; echo "  $(CMD_TEST_BOX)"; \
 	   $(if $(filter 1,$(GPU)),echo "  $(CMD_GPU_OBJ)"; echo "  $(CMD_TEST_GPU)";) \
 	   $(if $(filter 1,$(OMP)),echo "  $(CMD_TEST_OMP)";) \
+	   $(if $(filter 1,$(MPI)),echo "  $(CMD_TEST_MPI)";) \
 	   echo "compiler version:"; $(CC) --version 2>&1 | sed 's/^/  /'; \
 	   $(if $(filter 1,$(GPU)),echo "nvcc version:"; $(NVCC) --version 2>&1 | sed 's/^/  /';) \
 	   echo "uname: $$(uname -srm)"; } > $@

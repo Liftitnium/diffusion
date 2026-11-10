@@ -1,5 +1,6 @@
 #include <stdlib.h>
 #include "solver.h"
+#include "comm.h"
 #include "threads.h"
 
 /* One red-black Gauss-Seidel/SOR half-sweep of group g over the cells with
@@ -22,7 +23,8 @@ static void rb_half_sweep(const Grid *gp, const Problem *pb, int g, real omega, 
     OMP_PARALLEL_FOR_ROWS
     for (int k = 1; k <= gp->nz; ++k)
         for (int j = 1; j <= gp->ny; ++j) {
-            int i0 = 1 + ((1 + j + k + color) & 1);   /* first i of this colour */
+            /* First i of this colour; the colour uses the global plane index. */
+            int i0 = 1 + ((1 + j + gp->k0 + k + color) & 1);
             for (int i = i0; i <= gp->nx; i += 2) {
                 size_t c = IDX(gp, 0, i, j, k);
                 real scat = R(0.0);
@@ -76,6 +78,7 @@ static accum_t update_source(const Grid *gp, const Problem *pb, store_t *phi, st
     }
     accum_t total = 0;
     for (int t = 0; t < nt; ++t) total += part[t];
+    sum_over_ranks(gp, &total, 1);
 
     const real scale = (real)(1 / total);
     OMP_PARALLEL
@@ -99,13 +102,14 @@ static accum_t update_source(const Grid *gp, const Problem *pb, store_t *phi, st
         part[nt + thread_id()] = d2;
         part[2 * nt + thread_id()] = n2;
     }
-    accum_t d2 = 0, n2 = 0;
+    accum_t sums[2] = { 0, 0 };
     for (int t = 0; t < nt; ++t) {
-        d2 += part[nt + t];
-        n2 += part[2 * nt + t];
+        sums[0] += part[nt + t];
+        sums[1] += part[2 * nt + t];
     }
-    *diff2 = d2;
-    *norm2 = n2;
+    sum_over_ranks(gp, sums, 2);
+    *diff2 = sums[0];
+    *norm2 = sums[1];
     return total;
 }
 
@@ -150,10 +154,15 @@ int power_iteration(const Grid *gp, const Problem *pb, const SolverOpts *opt,
         for (int g = 0; g < pb->ng; ++g)
             for (int s = 0; s < opt->inner_sweeps; ++s) {
                 /* The ghosts mirror the boundary cells, so refresh them after
-                 * every half-sweep that may have changed those cells. */
+                 * every half-sweep that may have changed those cells. With
+                 * slabs that includes the neighbour's planes: a black cell on
+                 * the slab edge must see the neighbour's freshly updated red
+                 * cells, so the exchange happens before every half-sweep, not
+                 * once per sweep. */
                 for (int color = 0; color < 2; ++color) {
                     t0 = wtime_now();
                     grid_zero_flux_ghosts(gp, phi, g);
+                    halo_exchange(gp, phi, g);
                     wtime_t t1 = wtime_now();
                     rb_half_sweep(gp, pb, g, opt->omega, inv_k, phi, fsrc, color);
                     t.sweep += wtime_now() - t1;
@@ -179,8 +188,10 @@ int power_iteration(const Grid *gp, const Problem *pb, const SolverOpts *opt,
         }
     }
     t0 = wtime_now();
-    for (int g = 0; g < pb->ng; ++g)
+    for (int g = 0; g < pb->ng; ++g) {
         grid_zero_flux_ghosts(gp, phi, g);
+        halo_exchange(gp, phi, g);
+    }
     t.halo += wtime_now() - t0;
     t.total = wtime_now() - t_start;
 
