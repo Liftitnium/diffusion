@@ -118,9 +118,7 @@ int main(int argc, char **argv)
     MPI_Comm_rank(MPI_COMM_WORLD, &rank);
     MPI_Comm_size(MPI_COMM_WORLD, &nranks);
 
-    Problem p1 = { 0 }, p2 = { 0 };
-    p1.ng = 1;
-    p1.D[0] = R(1.2);  p1.sig_r[0] = R(0.020);  p1.nusig_f[0] = R(0.022);  p1.chi[0] = R(1.0);
+    Problem p2 = { 0 };
     p2.ng = 2;
     p2.D[0] = R(1.5);         p2.D[1] = R(0.4);
     p2.sig_r[0] = R(0.030);   p2.sig_r[1] = R(0.080);
@@ -130,6 +128,9 @@ int main(int argc, char **argv)
 
     if (rank == 0) printf("== stage 7: %d rank(s)\n", nranks);
 #if !defined(USE_FP32)
+    Problem p1 = { 0 };
+    p1.ng = 1;
+    p1.D[0] = R(1.2);  p1.sig_r[0] = R(0.020);  p1.nusig_f[0] = R(0.022);  p1.chi[0] = R(1.0);
     /* 64 planes: even slabs for 1, 2, 4, 8 ranks. 23 planes: uneven for 2, 4, 8.
      * 8 planes: one plane per rank at 8 ranks. */
     versus_serial("1-group 64^3, 50 outer", &p1, 100, 100, 100, 64, 64, 64, 50, 0, 0);
