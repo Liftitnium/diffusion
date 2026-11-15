@@ -4,7 +4,7 @@
 # shared-GPU runs, never scaling data.
 # Build: nvcc inside the course container (cuda-exec), everything else and the
 # link with the host mpicc against the static CUDA runtime; the binaries run
-# natively under srun and need the host's GPU driver library.
+# natively under srun and need only the host's GPU driver.
 #SBATCH --job-name=s8_gpu_mpi
 #SBATCH --partition=gpu
 #SBATCH --nodelist=haskell
@@ -20,17 +20,9 @@ export OMP_NUM_THREADS=1
 hostname
 nvidia-smi --query-gpu=name,compute_cap --format=csv,noheader
 
-echo "== driver library on the host (EESSI programs do not search /usr/lib by default)"
-ldconfig -p | grep -E "libcuda\.so\.1|libnvidia-ptxjitcompiler\.so\.1"
-ls -l /cvmfs/software.eessi.io/host_injections/nvidia/x86_64/latest 2>&1 | head -2
-# Give the EESSI loader only the driver libraries, not all of /usr/lib.
-mkdir -p build/driver
-for lib in libcuda.so.1 libnvidia-ptxjitcompiler.so.1; do
-    path=$(ldconfig -p | awk -v l="$lib" '$1 == l && /x86-64/ { print $NF; exit }')
-    [ -n "$path" ] && ln -sf "$path" "build/driver/$lib"
-done
-ls -l build/driver
-export LD_LIBRARY_PATH=$PWD/build/driver${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
+# The GPU driver reaches EESSI-built binaries through EESSI's host_injections
+# (job 29951: latest -> host); no LD_LIBRARY_PATH changes needed.
+ls -l /cvmfs/software.eessi.io/host_injections/nvidia/x86_64/latest 2>&1 | head -1
 
 make MPI=1 GPU=1 || { echo "build failed"; exit 1; }
 B=build/fp64-mpi-gpu
