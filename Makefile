@@ -79,6 +79,7 @@ TEST_GPU = $(BUILD)/test_gpu
 TEST_OMP = $(BUILD)/test_omp
 TEST_MPI = $(BUILD)/test_mpi
 TEST_GPU_MPI = $(BUILD)/test_gpu_mpi
+PINGPONG = $(BUILD)/mpi_pingpong
 # The GPU object and libraries, or nothing, without changing CPU compile lines.
 WITH_GPU = $(if $(filter 1,$(GPU)), $(GPU_OBJ))
 GPU_LINK = $(if $(filter 1,$(GPU)), $(GPU_LIBS))
@@ -88,13 +89,14 @@ CMD_HELLO    = $(CC) $(CFLAGS) src/hello.c -o $(HELLO)
 CMD_DIFF     = $(CC) $(CFLAGS) src/main.c $(CORE)$(WITH_GPU) -o $(DIFF) $(LDLIBS)$(GPU_LINK)
 CMD_TEST_OMP = $(CC_SERIAL) $(filter-out -DUSE_MPI,$(CFLAGS)) tests/test_omp.c $(CORE) -o $(TEST_OMP) $(LDLIBS)
 CMD_TEST_MPI = $(CC) $(CFLAGS) tests/test_mpi.c $(CORE) -o $(TEST_MPI) $(LDLIBS)
+CMD_PINGPONG = $(CC) $(CFLAGS) tests/mpi_pingpong.c -o $(PINGPONG)
 CMD_TEST_GPU_MPI = $(CC) $(CFLAGS) tests/test_gpu_mpi.c $(CORE) $(GPU_OBJ) -o $(TEST_GPU_MPI) $(LDLIBS) $(GPU_LIBS)
 CMD_GPU_OBJ  = $(NVCC) $(NVFLAGS) -c src/gpu.cu -o $(GPU_OBJ)
 CMD_TEST_GPU = $(CC_SERIAL) $(filter-out -DUSE_MPI,$(CFLAGS)) tests/test_gpu.c $(CORE) $(GPU_OBJ) -o $(TEST_GPU) $(LDLIBS) $(GPU_LIBS)
 # test_box never calls MPI_Init, so it is always a serial build (no MPI_Wtime).
 CMD_TEST_BOX = $(CC_SERIAL) $(filter-out -DUSE_MPI,$(CFLAGS)) tests/test_box.c $(CORE) -o $(TEST_BOX) $(LDLIBS)
 
-all: $(HELLO) $(DIFF) $(TEST_BOX) $(if $(filter 1,$(GPU)),$(TEST_GPU)) $(if $(filter 1,$(OMP)),$(TEST_OMP)) $(if $(filter 1,$(MPI)),$(TEST_MPI)) $(if $(filter 11,$(MPI)$(GPU)),$(TEST_GPU_MPI)) env/build_info.txt
+all: $(HELLO) $(DIFF) $(TEST_BOX) $(if $(filter 1,$(GPU)),$(TEST_GPU)) $(if $(filter 1,$(OMP)),$(TEST_OMP)) $(if $(filter 1,$(MPI)),$(TEST_MPI) $(PINGPONG)) $(if $(filter 11,$(MPI)$(GPU)),$(TEST_GPU_MPI)) env/build_info.txt
 
 $(BUILD):
 	mkdir -p $(BUILD)
@@ -113,6 +115,9 @@ $(TEST_GPU_MPI): tests/test_gpu_mpi.c $(CORE) $(HEADERS) $(GPU_OBJ) $(CUDART_A) 
 
 $(GPU_OBJ): src/gpu.cu $(HEADERS) | $(BUILD)
 	$(CMD_GPU_OBJ)
+
+$(PINGPONG): tests/mpi_pingpong.c | $(BUILD)
+	$(CMD_PINGPONG)
 
 $(TEST_MPI): tests/test_mpi.c $(CORE) $(HEADERS) | $(BUILD)
 	$(CMD_TEST_MPI)
