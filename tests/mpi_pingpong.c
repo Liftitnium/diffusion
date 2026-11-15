@@ -31,7 +31,7 @@ int main(int argc, char **argv)
     MPI_Comm_rank(MPI_COMM_WORLD, &rank);
     MPI_Comm_size(MPI_COMM_WORLD, &size);
 
-    char host[MPI_MAX_PROCESSOR_NAME], cpus[256], line[600];
+    char host[MPI_MAX_PROCESSOR_NAME], cpus[512], line[900];
     int len;
     MPI_Get_processor_name(host, &len);
     cpus_allowed(cpus, sizeof cpus);
