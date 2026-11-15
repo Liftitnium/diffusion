@@ -398,3 +398,26 @@ Predictions:
 1. One rank: k and flux bit-identical to the single-GPU solve of stage 5 (all new code is skipped).
 2. Two ranks: k vs single GPU about 1e-15 to 1e-14 (one extra split of the block sums at the slab boundary), vs CPU about 4e-14 at 64^3 (the CPU's serial sum, as before); flux about 1e-14; same outer counts; two runs bit-identical.
 3. Phase split on the shared GPU at 64^3 with 2 ranks: each half-sweep now adds two small D2H copies, two MPI messages and two H2D copies, each costing roughly 10 microseconds or more, against a sweep of about 10-20 microseconds at that size. Guess: d2h + h2d + MPI together take more than half of the time at 64^3 and still a large share at 128^3, which is the stage's main finding: on these meshes the staged halo, not the GPU, sets the speed. The stage 7 latency problem (about 2 ms per exchange) may make it far worse if it is present within one node too.
+
+## 2026-11-15 · Stage 8 results (job 29951, eae1444, haskell, one shared RTX 6000 Ada)
+
+`sbatch slurm/stage8_gpu_mpi.sbatch`, waited for the GPU (another user's job held haskell's free card), then COMPLETED in 37 s.
+
+Build: the first host-MPI + container-CUDA link worked with no errors or warnings (gpu.o from the container's g++ 13.3 linked fine against GCC 12.3's libstdc++ and the static CUDA runtime). The driver: `ldconfig` is not on the job's PATH, so my symlink step made nothing, and the binaries still found the driver: EESSI's host_injections directory (latest -> host) already provides it. The symlink step was unnecessary and is removed from the job script.
+
+Tests (tests/test_gpu_mpi.c):
+- 1 rank: bit-identical to the single-GPU solve (k 0.88885961348608367 at 64^3 after 50 outers, the stage 5 GPU value; 1.0978801732546881 for the 2-group 17x19x23 case); vs CPU 3.80e-14 and 1.21e-15 in k.
+- 2 ranks sharing the GPU vs 1-rank GPU: 1-group 64^3 after 50 outers k 1.37e-15, flux 1.73e-15; 2-group 17x19x23 converged k identical, flux 6.4e-16, same 149 outers. vs CPU: k 3.93e-14 and 1.21e-15, flux 1.84e-14 and 2.42e-15. All PASS (1e-12, 1e-10).
+- Determinism, 2-group 32^3, 40 outers: bit-identical on 1 and on 2 ranks. PASS.
+
+**Stage 8 check: PASS** (same answer as the single-GPU run and the CPU, to tolerance, on two ranks).
+
+Phase split (results/stage8.csv, 3 repeats, default stopping rule; correctness runs on one shared GPU, not scaling data). Median time per outer and shares of t_total:
+- 64^3: 1 rank 0.170 ms (sweep 49%, halo 25%, reduce 13%, d2h 13%); 2 ranks 1.817 ms (sweep 20%, halo 55%, reduce 13%, d2h 7%, h2d 5%).
+- 128^3: 1 rank 0.492 ms (sweep 75%, halo 10%, reduce 11%, d2h 5%); 2 ranks 2.029 ms (sweep 34%, halo 40%, reduce 10%, d2h 8%, h2d 8%).
+Same k and outer counts as the 1-rank runs (e.g. 128^3: 0.93394371292611611 vs 0.933943712926116, 935 outers).
+
+Against the predictions:
+1. One rank bit-identical to single GPU: right.
+2. Two ranks about 1e-15 to 1e-14 vs single GPU, about 4e-14 vs CPU, same outers, deterministic: right.
+3. Staged halo (MPI + copies) more than half the time at 64^3 and a large share at 128^3: right. 2 ranks are 10.7x slower per outer than 1 at 64^3 and 4.1x at 128^3; halo + d2h + h2d = 67% and 56% of the time. On one node one exchange costs about 0.1 ms (64^3: 0.55 x 1.817 ms over 10 exchanges per outer), far below stage 7's 2 ms per exchange: that problem looks inter-node (or 4-rank placement) specific, not intrinsic to OpenMPI here. Guess, not tested. With both ranks on one GPU, each rank's kernels also wait behind the other's, so the sweep share says nothing about a real two-GPU run.
