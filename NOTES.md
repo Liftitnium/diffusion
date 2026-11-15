@@ -435,3 +435,17 @@ Predictions (guesses):
 2. B: the stage 7 culprit. OpenMPI ranks spin while waiting; if both ranks land on the two hardware threads of one core (or on one thread), each wait steals the other's cycles and a message costs up to milliseconds.
 3. C and D across nodes: tens of microseconds for small messages if the nodes talk over a fast network, about 50-100 us over plain TCP on ethernet; not milliseconds.
 4. If B is fast too and only C/D are slow, the cause is the inter-node transport instead (for example TCP over a slow interface), and stage 9's two-node runs will be dominated by it.
+
+## 2026-11-15 · MPI latency results (job 30128, e057923, nodes fortran + haskell)
+
+QOS: our association (account hpcclass) uses QOS `student`: at most 64 CPUs (hardware threads, so 32 cores) and 1 GPU per user. Stage 9's largest runs are therefore 32 cores in total.
+OpenMPI 4.1.5: the UCX pml fails to initialise (UCX_TLS=tcp,sm,self is set in the environment), cm fails too, so ob1 is selected, with vader (shared memory) within a node and tcp between nodes.
+
+Ping-pong, one way:
+- A (one node, whole cores, bound): 0.17 us at 8 B, 0.80 us at 9 KB, 18.8 us at 533 KB (28 GB/s); Allgather 0.20 us.
+- B (one node, one hardware thread each, default binding, as stage 7): 0.14 us, 0.53 us, 12.8 us; Allgather 0.23 us. The two ranks got CPUs 0 and 256, the two threads of one core, and were still fast.
+- C (one rank per node): 296 us at 8 B, 1103 us at 9 KB, 3307 us at 35 KB, 4068 us at 135 KB, 14067 us at 533 KB (about 35 MB/s); Allgather 303 us.
+
+Against the predictions: 1 right (shared memory: microseconds). 2 wrong: sharing a core between two spinning ranks did not slow them. 3 wrong: inter-node is not tens of microseconds but about 300 us latency and 35 MB/s, slower than 1 Gb/s ethernet. 4 is the explanation: stage 7's 2 ms per exchange was inter-node TCP (the 4-rank step must have been split over the two nodes), not placement within a node.
+
+Next probe (slurm/mpi_network.sbatch, predictions): the interfaces and link speeds on both nodes, a raw ICMP ping, and the ping-pong forced over each interface. Guess: the nodes have a fast interface and a slow one, and OpenMPI's TCP spreads traffic over all up interfaces including a slow or management one; restricting it to the fast interface gives under 50 us at 8 B and hundreds of MB/s. If every interface is equally slow (or the raw ping is about 0.5 ms round trip), the network itself is the limit, and stage 9's two-node runs will measure that, which BUILD.md calls a legitimate negative result.
