@@ -421,3 +421,17 @@ Against the predictions:
 1. One rank bit-identical to single GPU: right.
 2. Two ranks about 1e-15 to 1e-14 vs single GPU, about 4e-14 vs CPU, same outers, deterministic: right.
 3. Staged halo (MPI + copies) more than half the time at 64^3 and a large share at 128^3: right. 2 ranks are 10.7x slower per outer than 1 at 64^3 and 4.1x at 128^3; halo + d2h + h2d = 67% and 56% of the time. On one node one exchange costs about 0.1 ms (64^3: 0.55 x 1.817 ms over 10 exchanges per outer), far below stage 7's 2 ms per exchange: that problem looks inter-node (or 4-rank placement) specific, not intrinsic to OpenMPI here. Guess, not tested. With both ranks on one GPU, each rank's kernels also wait behind the other's, so the sweep share says nothing about a real two-GPU run.
+
+## 2026-11-15 · MPI latency investigation (before stage 9): predictions
+
+Owner: stage 8 tagged; investigate the MPI latency, then stage 9.
+
+The symptom (stage 7, job 28236): a 4-rank 32^3 run spent 87.6% in halo, about 2 ms per exchange and 1.3 ms per Allgather; stage 8 on one node saw about 0.1 ms per exchange (including GPU copies). The 4-rank step was `srun -n 4` without --cpu-bind in an allocation of 4 tasks per node with --cpus-per-task=1, where one "CPU" is one hardware thread.
+
+Probe: tests/mpi_pingpong.c (each rank's host and allowed CPUs; ping-pong between rank 0 and the last rank at 8 B and at one padded plane of 32^3 to 256^3 doubles, 9 KB to 533 KB; Allgather of 2 doubles), run by slurm/mpi_latency.sbatch in four placements: A one node, whole cores, bound; B one node, one hardware thread each, default binding (as stage 7); C one rank per node; D 2 + 2 ranks with OpenMPI's transport selection printed. The job also prints the QOS limits, which bound stage 9's rank counts.
+
+Predictions (guesses):
+1. A: a few microseconds for 8 B (shared memory), 9 KB under 10 us.
+2. B: the stage 7 culprit. OpenMPI ranks spin while waiting; if both ranks land on the two hardware threads of one core (or on one thread), each wait steals the other's cycles and a message costs up to milliseconds.
+3. C and D across nodes: tens of microseconds for small messages if the nodes talk over a fast network, about 50-100 us over plain TCP on ethernet; not milliseconds.
+4. If B is fast too and only C/D are slow, the cause is the inter-node transport instead (for example TCP over a slow interface), and stage 9's two-node runs will be dominated by it.
