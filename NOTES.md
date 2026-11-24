@@ -449,3 +449,26 @@ Ping-pong, one way:
 Against the predictions: 1 right (shared memory: microseconds). 2 wrong: sharing a core between two spinning ranks did not slow them. 3 wrong: inter-node is not tens of microseconds but about 300 us latency and 35 MB/s, slower than 1 Gb/s ethernet. 4 is the explanation: stage 7's 2 ms per exchange was inter-node TCP (the 4-rank step must have been split over the two nodes), not placement within a node.
 
 Next probe (slurm/mpi_network.sbatch, predictions): the interfaces and link speeds on both nodes, a raw ICMP ping, and the ping-pong forced over each interface. Guess: the nodes have a fast interface and a slow one, and OpenMPI's TCP spreads traffic over all up interfaces including a slow or management one; restricting it to the fast interface gives under 50 us at 8 B and hundreds of MB/s. If every interface is equally slow (or the raw ping is about 0.5 ms round trip), the network itself is the limit, and stage 9's two-node runs will measure that, which BUILD.md calls a legitimate negative result.
+
+## 2026-11-24 · Stage 9 design and predictions (before any stage 9 run)
+
+Owner: investigate the MPI latency, then stage 9; finish within 3-4 days. The interface probe (slurm/mpi_network.sbatch) was never run; it is folded into the two-node stage 9 job, which also switches its scaling runs to a faster interface if one moves a 128^3 halo plane more than twice as fast as OpenMPI's default (logged either way).
+
+Limits: QOS `student` = 64 CPUs (32 physical cores) and 1 GPU per user, so "a full node" means 32 cores on haskell, and two nodes means 16 + 16. The three jobs each use the full CPU quota or a GPU and therefore run one after another; each writes its own CSVs.
+
+Fix before the runs: OpenMP builds now start MPI with MPI_Init_thread(MPI_THREAD_FUNNELED) (only the master thread calls MPI, outside parallel regions); plain MPI_Init had been technically wrong for hybrid runs. Arithmetic unchanged.
+
+Design (all CPU runs use one build, make MPI=1 OMP=1; each rank gets whole cores; 5 repeats each; times compared per outer iteration):
+- Strong scaling: 128^3 at the default stopping rule (1 rank: about 20 s), 1, 2, 4, 8, 16, 32 ranks on one node; 2 (1+1), 16 (8+8), 32 (16+16) ranks on two nodes.
+- Weak scaling: 128 x 128 x 32 cells per rank, lz = 25 cm per rank (same cell size), exactly 500 outers (rows have hit_cap=1 by design: a longer box converges more slowly, which would change the work per rank); 1 to 32 ranks on one node, 32 on two.
+- Ranks x threads: 128^3, ranks x threads = 32 cores (1x32 to 32x1), time to solution.
+- One node vs two: from the strong runs at 2, 16 and 32 ranks, time and halo share.
+- CPU vs GPU: 128^3 converged (best ranks x threads split vs one GPU) and 256^3 for 300 outers (32 ranks vs one GPU), time per sweep, total time, transfer share. GPU via the container build as in stage 5, on haskell.
+- analysis/stage9.py makes figures/stage9_strong.svg, stage9_efficiency.svg, stage9_hybrid.svg (median, min-max bars) and prints every number used below.
+
+Predictions:
+1. Strong, one node: 32 ranks 14-20x (stage 6 threads reached 12.5x; slabs avoid the per-loop fork/join and the shared-memory halo costs microseconds), efficiency falling to 45-60%. Halo share at 32 ranks under 15%.
+2. Two nodes with the default interface: a 128^3 plane takes about 4 ms one way, two Sendrecv per half-sweep, ten half-sweeps per outer, so about 80 ms of halo per outer against 22 ms for the whole 1-rank outer: every two-node run is slower than one rank on one node (speedup about 0.25), halo above 90%. If the probe finds a much faster interface, this improves accordingly; I would still expect two nodes to lose to one node at 32 ranks.
+3. Weak, one node: efficiency above 80% at 32 ranks (memory bandwidth shared by more ranks is the main loss); two nodes at 32 ranks: about 10-20%.
+4. Ranks x threads: pure MPI (32x1) or 16x2 fastest, 1x32 slowest (stage 6: 12.5x on 32 threads with a growing fork/join share).
+5. CPU vs GPU: 128^3 GPU about 3x faster per outer than the best 32-core CPU split; 256^3 GPU about 3-5x faster than 32 ranks; GPU transfer share under 5% (only the reduction partials each outer).
