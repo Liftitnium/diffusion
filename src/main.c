@@ -63,7 +63,18 @@ int main(int argc, char **argv)
 {
     int mpi_ranks = 1, rank = 0;
 #ifdef USE_MPI
+#ifdef _OPENMP
+    /* Hybrid runs: OpenMP threads work inside each rank, but only the thread
+     * outside the parallel regions calls MPI, which is what FUNNELED promises. */
+    int provided;
+    MPI_Init_thread(&argc, &argv, MPI_THREAD_FUNNELED, &provided);
+    if (provided < MPI_THREAD_FUNNELED) {
+        fprintf(stderr, "MPI library does not support MPI_THREAD_FUNNELED\n");
+        MPI_Abort(MPI_COMM_WORLD, 2);
+    }
+#else
     MPI_Init(&argc, &argv);
+#endif
     MPI_Comm_size(MPI_COMM_WORLD, &mpi_ranks);
     MPI_Comm_rank(MPI_COMM_WORLD, &rank);
 #endif
