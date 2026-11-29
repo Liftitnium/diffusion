@@ -472,3 +472,49 @@ Predictions:
 3. Weak, one node: efficiency above 80% at 32 ranks (memory bandwidth shared by more ranks is the main loss); two nodes at 32 ranks: about 10-20%.
 4. Ranks x threads: pure MPI (32x1) or 16x2 fastest, 1x32 slowest (stage 6: 12.5x on 32 threads with a growing fork/join share).
 5. CPU vs GPU: 128^3 GPU about 3x faster per outer than the best 32-core CPU split; 256^3 GPU about 3-5x faster than 32 ranks; GPU transfer share under 5% (only the reduction partials each outer).
+
+## 2026-11-29 · Stage 9 results (jobs 37428–37430, 2026-11-24, commit dae4604)
+
+All three jobs completed cleanly (exit 0). CSVs: stage9_strong.csv (1-node strong), stage9_strong_2node.csv (2-node), stage9_weak.csv (weak), stage9_hybrid.csv (ranks×threads), stage9_cpu256.csv and stage9_gpu.csv (CPU vs GPU at 256^3). Figures from analysis/stage9.py: stage9_strong.svg, stage9_efficiency.svg, stage9_hybrid.svg. Numbers below are medians; min–max bars in the figures.
+
+**Strong scaling, one node (128^3, default stopping, 935 outers):**
+- 1 rank: 22.66 ms/outer (baseline)
+- 2 ranks: 12.12 ms, S=1.87, E=94%, halo 5%
+- 4 ranks: 6.36 ms, S=3.56, E=89%, halo 9%
+- 8 ranks: 3.59 ms, S=6.31, E=79%, halo 15%
+- 16 ranks: 1.61 ms, S=14.05, E=88%, halo 24%
+- 32 ranks: 1.08 ms, S=21.04, E=66%, halo 36%
+
+Against prediction 1 (14–20x, E=45–60%, halo <15%): speedup at 32 ranks is 21x, slightly above the range. Efficiency at 66% is better than predicted. Halo at 36% is well above the <15% prediction — the prediction ignored that the reduction (23%) takes a large share too, and OpenMP's fork/join cost per inner sweep is not fully eliminated with MPI slabs. The dip to 79% at 8 ranks and recovery to 88% at 16 ranks is unexpected; likely a NUMA placement effect.
+
+**Two nodes (128^3, default stopping):**
+- 2 ranks (1+1): 92.33 ms/outer, S=0.25, E=12%, halo 89% — 7.6x slower than 1-node 2-rank
+- 16 ranks (8+8): 83.15 ms/outer, S=0.27, E=2%, halo 59% — 51.5x slower than 1-node 16-rank
+
+Against prediction 2: confirmed in every detail. Speedup of 0.25 matches exactly. Halo dominates at 89% for the 2-rank case. No faster network interface was found (or the probe result simply confirms the network is the bottleneck); the two-node result is a clean negative — TCP inter-node at 35 MB/s makes two nodes useless for this problem size.
+
+**Weak scaling (128×128×32 per rank, 500 outers fixed):**
+- 1 rank: 4.72 ms/outer (E=100%)
+- 2 ranks: 4.80 ms (E=98%) ✓
+- 4 ranks: 6.35 ms (E=74%)
+- 8 ranks: 19.66 ms (E=24%) — large jump
+- 16 ranks: 23.30 ms (E=20%)
+- 32 ranks: 33.39 ms (E=14%)
+
+Against prediction 3 (>80% at 32 ranks): completely wrong. The collapse at 8 ranks is the biggest surprise of the stage. The halo share stays low (7–8%) so communication is not the cause. The sweep time per rank jumps from about 4.8 ms (4 ranks) to about 15.7 ms (8 ranks) with the same per-rank cell count. Likely cause: at 8 ranks the total working set across all ranks exceeds the per-socket L3 cache, and/or ranks land on both NUMA domains with bandwidth contention. The boundary between 4 and 8 ranks corresponds to roughly 32 MB total vs 64 MB total, which is consistent with L3 cache overflow on a single EPYC 9755 socket. This is a real result and worth reporting plainly: weak scaling works up to ~4 ranks on one node of this machine; beyond that, memory bandwidth limits it.
+
+**Hybrid (128^3, 32 cores, time to solution):**
+- 1×32 threads: 1.440 s
+- 2×16: 1.576 s
+- 4×8: 1.015 s
+- 8×4: 0.983 s
+- 16×2: 0.987 s
+- 32×1: 0.979 s — fastest
+
+Against prediction 4 (32×1 or 16×2 fastest, 1×32 slowest): right. Pure MPI (32×1) is fastest; 1×32 (pure OpenMP) is 1.47x slower. The 4×8 split is nearly as good as pure MPI, which suggests OpenMP threads within a rank help at this size without the overhead that shows up at 1×32.
+
+**CPU vs GPU:**
+- 128^3: GPU 0.49 ms/outer, CPU 32×1 1.05 ms/outer → GPU 2.1x faster per outer (sweep: 0.074 ms GPU vs 0.088 ms CPU, 1.2x; most of the CPU overhead is in reduce at 23%). Transfers 4.1%.
+- 256^3: GPU 6.86 ms/outer, CPU 32×1 47.16 ms/outer → GPU 6.9x faster per outer. GPU total 2.06 s, CPU 14.15 s. Transfers 1.0%.
+
+Against prediction 5 (128^3: ~3x, 256^3: 3–5x, transfers <5%): transfers confirmed. Speedup at 128^3 (2.1x) is below the 3x prediction — the CPU's 32-rank reduce is slower, inflating the CPU time, but the sweep itself is only 1.2x faster on the GPU at this size (the grid is small enough that CPU cache efficiency is high). At 256^3 (6.9x) the GPU is better than predicted. The GPU gains are strongly size-dependent: the RTX 6000 Ada's bandwidth advantage grows as the mesh stops fitting in CPU cache.
