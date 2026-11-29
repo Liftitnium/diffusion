@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="440" font-family="sans-serif" font-size="12">
+<rect width="720" height="440" fill="white"/>
+<text x="75" y="22" font-size="14" font-weight="bold">Ranks x threads = 32 cores, 128^3</text>
+<line x1="97.2" x2="97.2" y1="40" y2="385" stroke="#eee"/>
+<text x="97.2" y="403" text-anchor="middle">1</text>
+<line x1="171.3" x2="171.3" y1="40" y2="385" stroke="#eee"/>
+<text x="171.3" y="403" text-anchor="middle">2</text>
+<line x1="245.4" x2="245.4" y1="40" y2="385" stroke="#eee"/>
+<text x="245.4" y="403" text-anchor="middle">4</text>
+<line x1="319.6" x2="319.6" y1="40" y2="385" stroke="#eee"/>
+<text x="319.6" y="403" text-anchor="middle">8</text>
+<line x1="393.7" x2="393.7" y1="40" y2="385" stroke="#eee"/>
+<text x="393.7" y="403" text-anchor="middle">16</text>
+<line x1="467.8" x2="467.8" y1="40" y2="385" stroke="#eee"/>
+<text x="467.8" y="403" text-anchor="middle">32</text>
+<line x1="75" x2="490" y1="385.0" y2="385.0" stroke="#eee"/>
+<text x="67" y="389.0" text-anchor="end">0</text>
+<line x1="75" x2="490" y1="343.5" y2="343.5" stroke="#eee"/>
+<text x="67" y="347.5" text-anchor="end">0.2</text>
+<line x1="75" x2="490" y1="302.1" y2="302.1" stroke="#eee"/>
+<text x="67" y="306.1" text-anchor="end">0.4</text>
+<line x1="75" x2="490" y1="260.6" y2="260.6" stroke="#eee"/>
+<text x="67" y="264.6" text-anchor="end">0.6</text>
+<line x1="75" x2="490" y1="219.2" y2="219.2" stroke="#eee"/>
+<text x="67" y="223.2" text-anchor="end">0.8</text>
+<line x1="75" x2="490" y1="177.7" y2="177.7" stroke="#eee"/>
+<text x="67" y="181.7" text-anchor="end">1</text>
+<line x1="75" x2="490" y1="136.2" y2="136.2" stroke="#eee"/>
+<text x="67" y="140.2" text-anchor="end">1.2</text>
+<line x1="75" x2="490" y1="94.8" y2="94.8" stroke="#eee"/>
+<text x="67" y="98.8" text-anchor="end">1.4</text>
+<line x1="75" x2="490" y1="53.3" y2="53.3" stroke="#eee"/>
+<text x="67" y="57.3" text-anchor="end">1.6</text>
+<rect x="75" y="40" width="415" height="345" fill="none" stroke="#333"/>
+<text x="282.5" y="428" text-anchor="middle">MPI ranks (threads per rank = 32 / ranks)</text>
+<text x="18" y="212.5" text-anchor="middle" transform="rotate(-90 18 212.5)">time to solution (s)</text>
+<polyline points="97.2,86.4 171.3,58.4 245.4,174.6 319.6,181.3 393.7,180.4 467.8,182.1" fill="none" stroke="#1f6fb2" stroke-width="2"/>
+<line x1="97.2" x2="97.2" y1="87.3" y2="84.1" stroke="#1f6fb2" stroke-width="1.5"/>
+<circle cx="97.2" cy="86.4" r="4" fill="#1f6fb2"/>
+<line x1="171.3" x2="171.3" y1="59.6" y2="56.4" stroke="#1f6fb2" stroke-width="1.5"/>
+<circle cx="171.3" cy="58.4" r="4" fill="#1f6fb2"/>
+<line x1="245.4" x2="245.4" y1="176.6" y2="171.8" stroke="#1f6fb2" stroke-width="1.5"/>
+<circle cx="245.4" cy="174.6" r="4" fill="#1f6fb2"/>
+<line x1="319.6" x2="319.6" y1="181.9" y2="175.3" stroke="#1f6fb2" stroke-width="1.5"/>
+<circle cx="319.6" cy="181.3" r="4" fill="#1f6fb2"/>
+<line x1="393.7" x2="393.7" y1="182.2" y2="177.8" stroke="#1f6fb2" stroke-width="1.5"/>
+<circle cx="393.7" cy="180.4" r="4" fill="#1f6fb2"/>
+<line x1="467.8" x2="467.8" y1="183.0" y2="180.6" stroke="#1f6fb2" stroke-width="1.5"/>
+<circle cx="467.8" cy="182.1" r="4" fill="#1f6fb2"/>
+<line x1="505" x2="525" y1="60" y2="60" stroke="#1f6fb2" stroke-width="3"/>
+<text x="532" y="64">128^3</text>
+<text x="505" y="385" fill="#555">median of repeats;</text>
+<text x="505" y="400" fill="#555">bars: min to max</text>
+</svg>
