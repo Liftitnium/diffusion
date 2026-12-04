@@ -1,0 +1,413 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{microtype}
+\usepackage{xspace}
+\usepackage[colorlinks=true,linkcolor=blue,citecolor=blue,urlcolor=blue]{hyperref}
+\usepackage{geometry}
+\geometry{margin=1in}
+
+% convenience macros
+\newcommand{\keff}{$k_{\mathrm{eff}}$\xspace}
+\newcommand{\pcm}{\,\mathrm{pcm}\xspace}
+
+\title{\textbf{Precision and Parallelism in a 3D Neutron Diffusion Solver}}
+
+\author{Raji Nasr Allah \\
+        School of Science and Technology, IE University \\
+        \texttt{rajinasrallah9@gmail.com}}
+
+\date{November 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+We study floating-point precision requirements and parallel scaling for a
+finite-difference power-iteration solver of the three-dimensional neutron
+diffusion eigenvalue equation. The effective multiplication factor \keff is the
+quantity of engineering interest, expressed in units of pcm ($10^{-5}$);
+reactivity feedback effects are typically a few pcm, setting a concrete
+accuracy target. We implement three precision configurations --- FP64
+throughout (oracle), FP32 throughout, and FP32 arithmetic with FP64
+accumulation (mixed) --- and isolate floating-point roundoff from stopping-rule
+error by comparing configurations at equal convergence tolerance. At a $256^3$
+mesh, FP32 accumulation contributes $-60\pcm$ of roundoff while FP64
+accumulation reduces this to $+1\pcm$, confirming that mixed precision is
+sufficient for reactor calculations. The same accumulator-precision principle
+governs mixed-precision training in large language models~\cite{haidar2020mixed}.
+We benchmark three parallelisation strategies on a dual-socket AMD EPYC~9755
+node: OpenMP achieves $11.4\times$ speedup at $E=36\%$ efficiency with 32
+threads; MPI with 1D $z$-slab decomposition achieves $21.0\times$ at $E=66\%$,
+outperforming OpenMP by eliminating per-sweep fork/join overhead; an NVIDIA RTX
+6000 Ada GPU achieves $47.7\times$ over one CPU core at $128^3$, growing to
+$6.9\times$ over 32 CPU cores at $256^3$ as the CPU working set overflows the
+L3 cache. Weak scaling collapses from $E=98\%$ to $E=14\%$ at 8~ranks due to
+cache overflow rather than network, a finding revealed by decomposing wall time
+into sweep and communication components. Two-node runs using TCP transport are
+$7.6$--$51.5\times$ slower than single-node, confirming that InfiniBand is a
+prerequisite for inter-node scaling at this problem size. All data, build
+scripts, and analysis code are publicly available at
+\url{https://github.com/rajinasrallah/diffusion}.
+\end{abstract}
+
+%% ----------------------------------------------------------------
+\section{Introduction}
+\label{sec:intro}
+
+Nuclear reactor safety analysis requires the effective multiplication factor
+\keff --- the dominant eigenvalue of the neutron diffusion operator --- to
+within a few pcm to resolve reactivity feedback effects such as the Doppler or
+void coefficients~\cite{romano2015openmc,leppanen2015serpent}. Production codes
+such as OpenMC~\cite{romano2015openmc} and Serpent~2~\cite{leppanen2015serpent}
+operate in full FP64 precision throughout. This conservative choice costs
+memory bandwidth and limits the applicability of modern hardware accelerators
+that deliver peak throughput only in reduced-precision arithmetic.
+
+A natural question is therefore whether FP32 arithmetic, perhaps augmented with
+FP64 accumulators, is sufficient for \keff. The question is not trivial: the
+solver accumulates millions of floating-point additions per outer iteration, and
+the pcm unit exposes errors that would be invisible in a relative-error
+analysis. At the same time, the \emph{stopping-rule error} --- the bias
+introduced by halting the power iteration before full convergence --- is an
+independent source of error that dominates the total \keff error at practical
+convergence tolerances. Isolating roundoff from stopping-rule error requires a
+controlled experiment that is not, to our knowledge, documented in the existing
+literature for finite-difference neutron diffusion solvers.
+
+A secondary question is how three standard HPC parallelisation strategies ---
+OpenMP shared-memory threading, MPI distributed-memory decomposition, and GPU
+offload --- compare on a modern dual-socket node, and where each one hits its
+first real bottleneck. The 7-point stencil update is memory-bandwidth-bound
+and synchronisation-heavy, making it a useful stress test for all three
+paradigms.
+
+This paper makes the following contributions:
+\begin{enumerate}
+\item A controlled precision study that isolates floating-point roundoff from
+  stopping-rule error for a 3D finite-difference neutron diffusion solver,
+  quantified in pcm at four mesh sizes.
+\item A head-to-head comparison of OpenMP, MPI, hybrid MPI+OpenMP, and CUDA
+  parallelisation strategies on a single HPC node, with bottleneck analysis
+  that decomposes wall time into sweep, halo, and reduction components.
+\item A negative result: inter-node scaling over TCP is unusable for this
+  problem size, with a quantitative explanation derived from halo-plane
+  transfer-time analysis.
+\item A reproducible artefact: all source code, Slurm scripts, raw CSVs, and
+  analysis notebooks are publicly available, and every number in this paper can
+  be regenerated from the committed CSVs without access to the cluster.
+\end{enumerate}
+
+%% ----------------------------------------------------------------
+\section{Method}
+\label{sec:method}
+
+\subsection{Solver}
+
+We solve the one-group (and optionally two-group) neutron diffusion eigenvalue
+equation on a 3D Cartesian mesh using finite differences. The inner iteration
+is a red-black Gauss--Seidel sweep on the standard 7-point stencil; the outer
+loop updates \keff and renormalises the fission source. Convergence is declared
+when $|\Delta k| < \text{tol}_k = 10^{-6}$ between successive outer
+iterations.
+
+The 7-point stencil update for cell $(i,j,k)$ reads its six face neighbours and
+computes a weighted sum; the access pattern is regular and cache-friendly in~$z$.
+Red cells ($(i{+}j{+}k)$ even) and black cells ($(i{+}j{+}k)$ odd) are updated
+in two separate phases per sweep, enabling the update to use the latest
+available values while remaining parallelisable within each phase.
+
+\subsection{Test case}
+
+The test geometry is a 1-group homogeneous box ($100\ \mathrm{cm}^3$) with
+vacuum boundary conditions (zero-flux). The analytic reference \keff for the
+7-point discrete stencil has a closed form that we use as the oracle at all
+mesh sizes. For two-group validation, we compare against SciPy's dense
+eigensolver on a $4^3$ mesh.
+
+\subsection{Precision configurations}
+\label{sec:prec-configs}
+
+Three precision configurations are controlled by a single header
+\texttt{src/precision.h}; no bare \texttt{float} or \texttt{double} literals
+appear in the solver body. FMA contraction is pinned off
+(\texttt{-ffp-contract=off}, \texttt{--fmad=false}) to ensure
+bit-identical results independent of optimisation level.
+
+\begin{table}[h]
+\centering
+\caption{Precision configurations. \textit{real} is the stencil arithmetic
+  type; \textit{accum} is the type used for reductions and dot-products.}
+\label{tab:prec}
+\begin{tabular}{lllp{6cm}}
+\toprule
+Label & real & accum & Description \\
+\midrule
+A & FP64 & FP64 & Oracle / reference \\
+B & FP32 & FP32 & FP32 throughout \\
+C & FP32 & FP64 & FP32 stencil, FP64 reductions \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Config~C is the analogue of the FP16 forward pass with FP32 gradient
+accumulation used in large-language-model training, where the same
+accumulator-precision principle applies~\cite{haidar2020mixed}.
+
+\subsection{Parallelisation strategies}
+
+\paragraph{OpenMP.}
+The inner red and black loops over grid planes are parallelised with
+\texttt{\#pragma omp parallel for}. Each outer iteration incurs a fork/join
+at every half-sweep.
+
+\paragraph{MPI.}
+The mesh is decomposed into 1D $z$-slabs, one per rank. Each rank owns
+$n_z/P$ planes plus one-cell ghost layers on each face, exchanged with
+\texttt{MPI\_Sendrecv}. The global flux norm and $k$-update are reduced with
+\texttt{MPI\_Allreduce}.
+
+\paragraph{CUDA.}
+A single GPU kernel assigns one thread per cell. The red-black update is
+the same 7-point arithmetic. A two-phase reduction (per-block shared memory,
+then a host summation) avoids global atomics and is deterministic.
+
+\paragraph{Hybrid MPI+CUDA.}
+Two MPI ranks share one GPU. Host--device copies are staged around
+\texttt{MPI\_Sendrecv} to enable future overlap of communication and
+computation.
+
+\subsection{Hardware}
+\label{sec:hw}
+
+Experiments were conducted on the \textit{iesci} HPC cluster. All single-node
+runs used node \textit{haskell}: two AMD EPYC~9755 sockets (128 total cores),
+approximately 192~MB L3 cache (96~MB per socket), and an NVIDIA RTX 6000 Ada
+(compute capability 8.9, ${\approx}672\ \mathrm{GB/s}$ memory bandwidth).
+Two-node runs added node \textit{fortran} over an OpenMPI TCP transport
+(measured latency ${\approx}300\ \mu\mathrm{s}$, bandwidth ${\approx}35\
+\mathrm{MB/s}$). Compiler: GCC~12.3 / OpenMPI~4.1.5; GPU: nvcc~12.8.93 inside
+an Apptainer container.
+
+%% ----------------------------------------------------------------
+\section{Validation}
+\label{sec:validation}
+
+The solver passes three independent correctness checks:
+\begin{enumerate}
+\item \textbf{Discrete box formula.} For the 1-group homogeneous box, the
+  exact discrete \keff on the 7-point stencil has a closed form. The solver
+  matches it to $10^{-10}$--$10^{-12}$ at all tested mesh sizes.
+\item \textbf{Dense eigensolver.} On a $4^3$ 2-group mesh, \keff matches
+  SciPy's \texttt{scipy.linalg.eig} to $5\times10^{-13}$.
+\item \textbf{Convergence order.} Mesh-halving (N = 16 to 128) gives
+  $k$-error ratios of 3.998--4.000, confirming second-order spatial
+  convergence as expected from the centred 7-point stencil.
+\end{enumerate}
+The serial FP64 build is the oracle; all parallel builds (1 thread, 1 rank,
+1 GPU) reproduce its flux field bit-identically on the same mesh.
+
+%% ----------------------------------------------------------------
+\section{Results}
+\label{sec:results}
+
+\subsection{Floating-point precision}
+\label{sec:results-prec}
+
+Table~\ref{tab:prec-errors} shows the \keff error (in pcm, relative to the
+analytic reference) for each configuration at four mesh sizes. The
+stopping-rule error (column~A) is the bias introduced by halting the power
+iteration at $|\Delta k| < 10^{-6}$; it is \emph{not} a floating-point
+artefact. The roundoff error for configs~B and~C is isolated by comparing
+each config against config~A \emph{at the same convergence tolerance}, so
+only the floating-point arithmetic differs.
+
+\begin{table}[h]
+\centering
+\caption{$k_{\mathrm{eff}}$ error in pcm relative to the analytic reference
+  (mean of 5 runs). ``stop-rule'' is the error of the oracle (config~A)
+  caused by halting at tol$_k=10^{-6}$. ``B roundoff'' and ``C roundoff''
+  are the additional errors from changing the precision configuration.}
+\label{tab:prec-errors}
+\begin{tabular}{lrrr}
+\toprule
+Mesh & stop-rule (A) & B roundoff & C roundoff \\
+\midrule
+$32^3$  & $-1$ pcm   & $-0.2$ pcm & $+0.1$ pcm \\
+$64^3$  & $-4$ pcm   & $-5$ pcm   & $+0.5$ pcm \\
+$128^3$ & $-14$ pcm  & $-25$ pcm  & $+0.1$ pcm \\
+$256^3$ & $-57$ pcm  & $-60$ pcm  & $+1$ pcm   \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Config~C (FP32 arithmetic, FP64 accumulators) adds at most $+1\pcm$ of
+roundoff at $256^3$ --- negligible compared with the $-57\pcm$ stopping-rule
+error. Config~B (FP32 throughout) adds $-60\pcm$ at $256^3$, comparable in
+magnitude to the stopping-rule error and unacceptable for production use.
+
+The mechanism for config~B's error is the well-known accumulation problem in
+FP32 reductions: summing $\sim$16~million single-precision values introduces a
+relative error of order $\sqrt{N}\,\epsilon_{\mathrm{mach}} \approx
+\sqrt{10^7} \times 10^{-7} \approx 3\times10^{-4}$, consistent with the
+measured $-60\pcm$ ($6\times10^{-4}$).
+
+\subsection{GPU speedup vs.\ one CPU core}
+\label{sec:results-gpu1}
+
+Figure~\ref{fig:gpu1} shows GPU speedup vs.\ a single CPU core as a function
+of mesh size. The GPU is slower than a single CPU core at $16^3$ (kernel-launch
+overhead dominates), overtakes at $32^3$ ($2.1\times$), and reaches $47.7\times$
+at $128^3$. The sweep fraction of GPU time grows from 31\% to 70\% as the
+mesh grows and kernel launches amortise.
+
+\subsection{OpenMP scaling}
+\label{sec:results-omp}
+
+On $128^3$ with 32 threads, OpenMP achieves $11.4\times$ speedup
+($E=36\%$). The halo share of total time grows from 3\% at 1 thread to 19\%
+at 32 threads. The primary bottleneck is the per-sweep fork/join: each outer
+iteration executes 10 half-sweeps, each incurring a thread synchronisation
+barrier.
+
+\subsection{MPI strong scaling}
+\label{sec:results-mpi}
+
+Figure~\ref{fig:mpi-strong} shows MPI strong scaling on one node at $128^3$.
+At 32 ranks, speedup is $21.0\times$ ($E=66\%$). Efficiency is flat from 1
+to 4 ranks (89--94\%), dips at 8 ranks ($E=79\%$), recovers at 16 ranks
+($E=88\%$), and falls at 32 ranks ($E=66\%$) as halo (36\%) and reduction
+(23\%) together account for 59\% of execution time.
+
+The dip at 8 ranks is consistent with crossing a NUMA domain boundary:
+\textit{haskell} has two sockets, and Slurm placement puts some ranks on
+each socket when the count exceeds~4. The recovery at 16 ranks occurs once
+ranks are evenly distributed across both sockets.
+
+MPI outperforms OpenMP at 32 cores: $1.08\ \mathrm{ms}$/outer
+vs.\ $1.77\ \mathrm{ms}$/outer ($1.6\times$ faster). The difference is
+attributable to fork/join: MPI ranks do not synchronise inside the sweep, only
+at halo boundaries.
+
+\subsection{Two-node scaling (negative result)}
+\label{sec:results-twonode}
+
+All two-node runs (over OpenMPI TCP, ${\approx}35\ \mathrm{MB/s}$) are
+\emph{slower} than their one-node equivalents: $7.6\times$ slower at 2~ranks
+(1+1) and $51.5\times$ slower at 16~ranks (8+8). Halo accounts for 89\% and
+59\% of execution time, respectively.
+
+This negative result has a quantitative explanation. The halo plane at $128^3$
+is $128\times128\times8\ \mathrm{bytes} = 131\ \mathrm{KB}$. At
+$35\ \mathrm{MB/s}$, one transfer takes $3.7\ \mathrm{ms}$; with 2
+Sendrecv calls per half-sweep and 10 half-sweeps per outer, the halo overhead
+is ${\approx}74\ \mathrm{ms/outer}$ --- close to the measured $82\ \mathrm{ms}$.
+Scaling to inter-node distances requires InfiniBand-class transport
+(${\gtrsim}20\ \mathrm{GB/s}$), which would reduce this overhead to
+${\lesssim}0.1\ \mathrm{ms/outer}$.
+
+\subsection{Weak scaling}
+\label{sec:results-weak}
+
+Efficiency is 98\% at 2~ranks and collapses to 14\% at 32~ranks. Crucially,
+the collapse is concentrated in the \emph{sweep} time, not the halo: sweep
+time per rank grows from 1.7~s (1~rank, $n_z=32$) to 13~s (32~ranks,
+$n_z=1024$), despite constant per-rank cell counts. The halo share stays
+at 7--9\% throughout.
+
+The cause is memory-bandwidth saturation. At 4~ranks, the aggregate working
+set is ${\approx}32\ \mathrm{MB}$; at 8~ranks it is ${\approx}64\ \mathrm{MB}$,
+which overflows the per-socket L3 cache (${\approx}96\ \mathrm{MB}$) and
+forces accesses to DRAM. Combined with cross-NUMA traffic, this explains the
+abrupt efficiency collapse at 8~ranks.
+
+\subsection{GPU vs.\ 32 CPU cores}
+\label{sec:results-gpu32}
+
+At $128^3$ (converged), the GPU finishes in $0.46\ \mathrm{s}$ vs.\
+$1.01\ \mathrm{s}$ for 32 CPU ranks ($2.2\times$). At $256^3$
+(300~outer iterations), the GPU advantage grows to $6.9\times$
+($2.06\ \mathrm{s}$ vs.\ $14.15\ \mathrm{s}$); per-sweep, $6.5\times$
+($4.8\ \mathrm{ms}$ vs.\ $31\ \mathrm{ms}$). At $256^3$ the CPU working
+set no longer fits in L3 cache, and the GPU's high-bandwidth memory is
+decisive.
+
+%% ----------------------------------------------------------------
+\section{Discussion}
+\label{sec:discussion}
+
+\paragraph{Precision.}
+The key insight is that \emph{stopping-rule error and floating-point roundoff
+are independent, additive contributions to the total \keff error}. At
+$256^3$, both are ${\sim}60\pcm$ in magnitude, but config~C keeps roundoff
+to $+1\pcm$ by accumulating in FP64. Using FP32 storage with FP64 reductions
+(config~C) halves storage bandwidth relative to the oracle with negligible
+accuracy penalty. This is exactly the mixed-precision pattern used in
+large-language-model training, where FP16 activations are computed but
+gradients are accumulated in FP32~\cite{haidar2020mixed}.
+
+\paragraph{Parallelism hierarchy.}
+The results establish a clear hierarchy for this problem: GPU~$\gg$ MPI~$>$
+OpenMP. The GPU advantage grows with mesh size because the CPU's L3 cache
+advantage diminishes. MPI outperforms OpenMP at equal core counts because the
+fork/join at every inner sweep dominates the OpenMP overhead. For single-node
+work below $128^3$, however, the GPU kernel-launch overhead erases the GPU
+advantage.
+
+\paragraph{Network constraint.}
+The two-node negative result is informative rather than a failure: it pinpoints
+the inter-node network as the binding constraint and quantifies it. The
+$3.7\ \mathrm{ms}$/halo-plane transfer time at 35~MB/s is consistent with the
+measured overhead to within 10\%, supporting the hypothesis that bandwidth ---
+not latency --- is the primary bottleneck. This motivates InfiniBand as a
+prerequisite for multi-node runs at this problem size.
+
+\paragraph{Scale-up path.}
+A 3D domain decomposition would reduce the halo surface-to-volume ratio from
+$O(n^2)$ per rank (1D slabs) to $O(n^{4/3})$ (3D cuboids), improving both
+strong and weak scaling. Combined with an InfiniBand interconnect, efficiency
+at 32~ranks (currently 66\%) could recover to the 85--90\% range seen at
+4~ranks. The GPU advantage at $256^3$ is expected to grow further at
+$512^3$--$1024^3$, where the CPU is fully cache-miss-limited.
+
+%% ----------------------------------------------------------------
+\section{Conclusions}
+\label{sec:conclusions}
+
+\begin{enumerate}
+\item \textbf{Mixed precision is sufficient for \keff.} FP32 arithmetic with
+  FP64 accumulators (config~C) adds $+1\pcm$ of roundoff at $256^3$, far below
+  the $-57\pcm$ stopping-rule error. FP32 accumulators (config~B) add
+  $-60\pcm$ and are unacceptable for production use.
+\item \textbf{MPI slabs outperform OpenMP threads at 32 cores.} Pure MPI
+  ($32\times1$) is $1.6\times$ faster than pure OpenMP ($1\times32$) at
+  $128^3$, because fork/join at every inner sweep dominates the OpenMP overhead.
+\item \textbf{Single-node scales well; two-node over TCP does not.} The iesci
+  inter-node TCP network ($35\ \mathrm{MB/s}$) makes all two-node runs slower
+  than single-node at every tested rank count. InfiniBand-class transport is
+  required.
+\item \textbf{Weak scaling is memory-bandwidth-limited above 4~ranks.} On a
+  single node, efficiency falls from 98\% at 2~ranks to 14\% at 32~ranks as the
+  total working set overflows the per-socket L3 cache.
+\item \textbf{The GPU is decisive at large meshes.} One RTX~6000~Ada is
+  $6.9\times$ faster than 32 CPU cores at $256^3$, growing further as mesh
+  size increases.
+\end{enumerate}
+
+%% ----------------------------------------------------------------
+\section*{Data and reproducibility}
+
+All source code, Slurm job scripts, raw timing CSVs, and Python analysis
+scripts are available at \url{https://github.com/rajinasrallah/diffusion}.
+Every number in this paper can be reproduced from the committed CSVs without
+cluster access by running
+\texttt{python3 analysis/stage14\_numbers.py}.
+
+\bibliographystyle{plain}
+\bibliography{paper}
+
+\end{document}
