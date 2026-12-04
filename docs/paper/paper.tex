@@ -346,11 +346,13 @@ is consistent with the measured overhead to within 10\%, supporting the
 hypothesis that bandwidth --- not latency --- is the primary bottleneck.
 
 \paragraph{Scale-up path.}
-A 3D domain decomposition would reduce the halo surface-to-volume ratio from
-$O(n^2)$ per rank to $O(n^{4/3})$, improving both strong and weak scaling.
-On MareNostrum~5 (HDR InfiniBand, ${\sim}25\ \mathrm{GB/s}$), the same
-halo-plane exchange takes ${\approx}0.3\ \mathrm{ms}$ --- 12,000$\times$ faster
-than over TCP --- making $512^3$--$1024^3$ meshes tractable.
+A 3D domain decomposition would reduce the halo surface area per rank by a
+factor of $P^{2/3}$ relative to 1D slabs, improving both strong and weak
+scaling. On MareNostrum~5 (HDR InfiniBand, ${\sim}25\ \mathrm{GB/s}$), the
+same 131~KB halo-plane transfer takes ${\approx}5\ \mu\mathrm{s}$ ---
+roughly 700$\times$ faster than over TCP --- reducing total halo overhead
+to ${\approx}0.1\ \mathrm{ms/outer}$ and making $512^3$--$1024^3$ meshes
+tractable.
 
 \section{Conclusions}
 \label{sec:conclusions}
