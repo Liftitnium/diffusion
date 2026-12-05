@@ -21,7 +21,7 @@
         \small School of Science and Technology, IE University, Madrid, Spain \\
         \small \texttt{rajinasrallah9@gmail.com}}
 
-\date{November 2026}
+\date{December 2026}
 
 \begin{document}
 \maketitle
@@ -249,6 +249,18 @@ Config~C (FP32 arithmetic, FP64 accumulators) adds at most $+1\pcm$ of
 roundoff at $256^3$ --- negligible compared with the $-57\pcm$ stopping-rule
 error. Config~B (FP32 throughout) adds $-60\pcm$ at $256^3$, comparable in
 magnitude to the stopping-rule error and unacceptable for production use.
+Figure~\ref{fig:prec} shows all three contributions across mesh sizes.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.82\linewidth]{figures/stage4_pcm}
+\caption{\keff error magnitude (pcm) versus mesh side length for all three
+  precision configurations. Config~A (squares) is the stopping-rule bias from
+  halting at $|\Delta k| < 10^{-6}$; configs~B and~C are the additional
+  floating-point roundoff measured relative to~A at equal tolerance.
+  Config~C stays below 1~pcm at all tested sizes.}
+\label{fig:prec}
+\end{figure}
 
 The mechanism for config~B's error is well understood: summing
 ${\sim}16$~million single-precision values introduces a relative error of
@@ -271,6 +283,17 @@ On $128^3$ with 32 threads, OpenMP achieves $11.4\times$ speedup ($E=36\%$).
 The halo share of total time grows from 3\% at 1 thread to 19\% at 32 threads.
 The primary bottleneck is the per-sweep fork/join: each outer iteration executes
 10 half-sweeps, each incurring a thread synchronisation barrier.
+Figure~\ref{fig:omp} shows the speedup curves for both mesh sizes.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.82\linewidth]{figures/stage6_speedup}
+\caption{OpenMP speedup over one thread for $128^3$ and $256^3$ meshes (FP32
+  and FP64 builds). Dashed line: ideal linear speedup. Efficiency at 32 threads
+  is 36\% at $128^3$; the $256^3$ curve is shallower because a larger working
+  set increases memory-bandwidth pressure per thread.}
+\label{fig:omp}
+\end{figure}
 
 \subsection{MPI strong scaling}
 \label{sec:results-mpi}
@@ -284,7 +307,18 @@ The dip at 8 ranks is consistent with crossing a NUMA domain boundary.
 MPI outperforms OpenMP at 32 cores: $1.08\ \mathrm{ms}$/outer
 vs.\ $1.77\ \mathrm{ms}$/outer ($1.6\times$ faster). The difference is
 attributable to fork/join: MPI ranks do not synchronise inside the sweep, only
-at halo boundaries.
+at halo boundaries. Figure~\ref{fig:strong} shows the speedup curves for
+single-node and two-node configurations.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.82\linewidth]{figures/stage9_strong}
+\caption{MPI strong-scaling speedup at $128^3$ for single-node (circles) and
+  two-node TCP runs (triangles). Error bars show min--max over repeated runs.
+  The two-node speedup stays near unity at all rank counts, confirming that
+  the TCP network is the binding constraint.}
+\label{fig:strong}
+\end{figure}
 
 \subsection{Two-node scaling}
 \label{sec:results-twonode}
@@ -311,7 +345,20 @@ grows from 1.7~s (1~rank, $n_z=32$) to 13~s (32~ranks, $n_z=1024$), despite
 constant per-rank cell counts. The halo share stays at 7--9\% throughout.
 The cause is memory-bandwidth saturation: at 8~ranks the aggregate working set
 overflows the per-socket L3 cache and forces accesses to DRAM across NUMA
-domains.
+domains. Figure~\ref{fig:eff} summarises the efficiency story across all
+three parallel scenarios.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.82\linewidth]{figures/stage9_efficiency}
+\caption{Parallel efficiency for three scenarios: MPI strong scaling on one
+  node ($E=66\%$ at 32 ranks), MPI strong scaling on two nodes over TCP
+  (near-zero at all counts), and MPI weak scaling on one node (collapses from
+  98\% at 2~ranks to 14\% at 32~ranks). Error bars show min--max over
+  repeated runs. The weak-scaling collapse begins at 8~ranks as the aggregate
+  working set overflows the per-socket L3 cache.}
+\label{fig:eff}
+\end{figure}
 
 \subsection{GPU vs.\ 32 CPU cores}
 \label{sec:results-gpu32}
